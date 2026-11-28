@@ -2,14 +2,14 @@
 name = "simplytransport"
 version = "0.1.0"
 description = "API & Website for real-time transport updates and schedules"
-requires-python = ">=3.14.3,<3.15"
+requires-python = ">=3.15.2,<3.16"
 
 [tool.coverage.run]
 dynamic_context = "test_function"
 
 [tool.ruff]
 line-length = 110
-target-version = "py314"
+target-version = "py315"
 
 # Enable specific rules
 lint.select = [
@@ -45,7 +45,7 @@ src = ["SimplyTransport", "tests"]
 include = ["SimplyTransport", "tests"]
 exclude = ["**/node_modules", "**/__pycache__"]
 typeCheckingMode = "basic"
-pythonVersion = "3.14.3"
+pythonVersion = "3.15.2"
 venv = ".venv"
 venvPath = "."
 

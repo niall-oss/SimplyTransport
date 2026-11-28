@@ -4,7 +4,7 @@
 
 ### Overview
 
-SimplyTransport is a Litestar (Python 3.14.3) ASGI web app for Irish public transport data (GTFS & GTFS-R). It uses PostgreSQL, TimescaleDB, and Redis as backing services.
+SimplyTransport is a Litestar (Python 3.15.2) ASGI web app for Irish public transport data (GTFS & GTFS-R). It uses PostgreSQL, TimescaleDB, and Redis as backing services.
 
 ### Required services (Docker)
 
@@ -19,7 +19,7 @@ The optional OTel collector and Aspire dashboard are not needed for dev/test.
 
 ### Python virtual environment
 
-The project requires **Python 3.14.3**. Do not use pre-release CPython builds for local dev: native extensions (e.g. in the Litestar stack) can **segfault** on Windows with alphas/betas. Install with `uv python install 3.14.3` and recreate `.venv`. A venv lives at `/workspace/.venv`:
+The project requires **Python 3.15.2**. Do not use pre-release CPython builds for local dev: native extensions (e.g. in the Litestar stack) can **segfault** on Windows with alphas/betas. Install with `uv python install 3.15.2` and recreate `.venv`. A venv lives at `/workspace/.venv`:
 
 ```bash
 source /workspace/.venv/bin/activate
