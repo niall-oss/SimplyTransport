@@ -429,7 +429,7 @@ SimplyTransport sends **traces, metrics, and logs** over OTLP/HTTP to an **OpenT
 - **Dev:** `docker compose -f docker-compose.dev.yaml up -d` starts Postgres, Redis, Timescale, the collector, and Aspire. Open the dashboard at **http://localhost:18888**.
 - **Prod:** `docker-compose.prod.yaml` includes the same Aspire and collector services. Publish port **18888** on the server to view the dashboard from your LAN (treat it like any internal admin tool: use firewall or VPN as appropriate). Prefer **not** exposing OTLP ports **4317**/**4318** beyond the Docker network.
 
-Set **`OTEL_EXPORTER_OTLP_ENDPOINT`** on the app (default `http://127.0.0.1:4318` when the process runs on the host). The app container defaults to **`http://opentelemetry-collector:4318`**. The collector forwards to Aspire using **`ASPIRE_OTLP_ENDPOINT`** (default `aspire-dashboard:18889` for OTLP/gRPC on Aspire 13.x inside Docker).
+Set **`OTEL_EXPORTER_OTLP_ENDPOINT`** on the app (default `http://127.0.0.1:4318` when the process runs on the host). The app container defaults to **`http://opentelemetry-collector:4318`**. The collector forwards to Aspire using **`ASPIRE_OTLP_ENDPOINT`** (default `aspire-dashboard:18889` for OTLP/gRPC on Aspire 17.x inside Docker).
 
 Telemetry export runs only when **`ENVIRONMENT`** is **DEV** or **PROD** (CI test envs do not export).
 

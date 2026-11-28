@@ -31,7 +31,7 @@ services:
       service: timescale
 
   aspire-dashboard:
-    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6
+    image: mcr.microsoft.com/aspire/dashboard:17.0
     container_name: aspire-dashboard
     environment:
       ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"

@@ -1,5 +1,5 @@
 # Forwards all OTLP signals to Aspire Dashboard (gRPC).
-# Aspire 13.x listens for OTLP/gRPC on port 18889 inside the container (UI is 18888).
+# Aspire 17.x listens for OTLP/gRPC on port 18889 inside the container (UI is 18888).
 # Example on Docker network: ASPIRE_OTLP_ENDPOINT=aspire-dashboard:18889
 
 receivers:
