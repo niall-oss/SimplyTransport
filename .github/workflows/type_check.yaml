@@ -35,7 +35,7 @@ jobs:
           uv pip install -r requirements-dev.txt
 
       - name: Install pyright
-        run: uv pip install pyright==1.1.411
+        run: uv pip install pyright==1.1.414
 
       - name: Run Pyright type checking
         run: pyright

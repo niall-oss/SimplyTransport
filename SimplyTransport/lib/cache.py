@@ -14,7 +14,7 @@ from redis.asyncio import Redis
 from SimplyTransport.lib.extensions.chunking import chunk_list
 
 from . import settings
-from .cache_keys import CacheKeys
+from .cache_keys import CacheKeys, encoding_aware_default_key_builder
 
 RedisInstrumentor().instrument()
 
@@ -68,7 +68,7 @@ def redis_service_cache_config_factory() -> ResponseCacheConfig:
     Returns:
         ResponseCacheConfig: The cache configuration object.
     """
-    return ResponseCacheConfig(default_expiration=60)
+    return ResponseCacheConfig(default_expiration=60, key_builder=encoding_aware_default_key_builder)
 
 
 class RedisService:

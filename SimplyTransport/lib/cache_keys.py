@@ -2,6 +2,9 @@ from collections.abc import Callable
 from enum import StrEnum
 
 from litestar import Request
+from litestar.config.response_cache import default_cache_key_builder
+
+from .compression import request_encoding
 
 
 class CacheKeys:
@@ -82,7 +85,28 @@ class CacheKeys:
         STATISTICS_DELETE_ALL_KEY_TEMPLATE = "*stats:*"
 
 
-def simple_key_builder(template: StrEnum) -> Callable[[Request], str]:
+KeyBuilder = Callable[[Request], str]
+
+
+def vary_by_encoding(key_builder: KeyBuilder) -> KeyBuilder:
+    """
+    Prefix a cache key with the response encoding the request negotiates.
+
+    The response cache sits outside the compression middleware, so it stores the already-compressed
+    body. Without the prefix a zstd body cached for one client would be replayed to a client that only
+    accepts brotli or gzip. A prefix (not a suffix) keeps the ``*key`` delete patterns matching.
+    """
+
+    def _key_builder(request: Request) -> str:
+        return f"{request_encoding(request.headers.get('accept-encoding', ''))}:{key_builder(request)}"
+
+    return _key_builder
+
+
+encoding_aware_default_key_builder = vary_by_encoding(default_cache_key_builder)
+
+
+def simple_key_builder(template: StrEnum) -> KeyBuilder:
     """
     Builds a simple cache key from a template without any parameters.
 
@@ -96,10 +120,10 @@ def simple_key_builder(template: StrEnum) -> Callable[[Request], str]:
     def _key_builder(request: Request) -> str:
         return template.value
 
-    return _key_builder
+    return vary_by_encoding(_key_builder)
 
 
-def key_builder_from_path(template: StrEnum, *args) -> Callable[[Request], str]:
+def key_builder_from_path(template: StrEnum, *args) -> KeyBuilder:
     """
     Builds a cache key based on the provided template and IDs.
 
@@ -114,10 +138,10 @@ def key_builder_from_path(template: StrEnum, *args) -> Callable[[Request], str]:
     def _key_builder(request: Request) -> str:
         return template.value.format(**{arg: request.path_params.get(arg) for arg in args})
 
-    return _key_builder
+    return vary_by_encoding(_key_builder)
 
 
-def key_builder_from_query(template: StrEnum, *args) -> Callable[[Request], str]:
+def key_builder_from_query(template: StrEnum, *args) -> KeyBuilder:
     """
     Builds a cache key based on the provided template and query parameters.
 
@@ -132,12 +156,12 @@ def key_builder_from_query(template: StrEnum, *args) -> Callable[[Request], str]
     def _key_builder(request: Request) -> str:
         return template.value.format(**{arg: request.query_params.get(arg) for arg in args})
 
-    return _key_builder
+    return vary_by_encoding(_key_builder)
 
 
 def key_builder_from_path_and_query(
     template: StrEnum, path_args: list[str] | None = None, query_args: list[str] | None = None
-) -> Callable[[Request], str]:
+) -> KeyBuilder:
     """
     Builds a cache key based on the provided template and IDs.
 
@@ -159,10 +183,10 @@ def key_builder_from_path_and_query(
         params.update({arg: request.query_params.get(arg) for arg in query_args})
         return template.value.format(**params)
 
-    return _key_builder
+    return vary_by_encoding(_key_builder)
 
 
-def key_builder_from_header(template: StrEnum, *args) -> Callable[[Request], str]:
+def key_builder_from_header(template: StrEnum, *args) -> KeyBuilder:
     """
     Builds a cache key based on the provided template and header parameters.
 
@@ -177,4 +201,4 @@ def key_builder_from_header(template: StrEnum, *args) -> Callable[[Request], str
     def _key_builder(request: Request) -> str:
         return template.value.format(**{arg: request.headers.get(arg) for arg in args})
 
-    return _key_builder
+    return vary_by_encoding(_key_builder)
