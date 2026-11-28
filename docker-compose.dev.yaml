@@ -17,10 +17,12 @@ services:
       service: timescale
 
   aspire-dashboard:
-    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.0
+    image: mcr.microsoft.com/aspire/dashboard:17.0
     container_name: aspire-dashboard
     environment:
       ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+      Dashboard__TelemetryLimits__MaxTraceCount: "5000"
+      Dashboard__TelemetryLimits__MaxMetricsCount: "20000"
     ports:
       - "18888:18888"
     restart: unless-stopped
