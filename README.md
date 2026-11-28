@@ -106,7 +106,7 @@ This extends the standard litestar cli. You can view all the commands by just ru
 # Installation
 
 > [!NOTE]
-> Requires **Python 3.14.3** (not a pre-release alpha/beta). [uv](https://github.com/astral-sh/uv) is used in CI and is recommended locally: `uv python install 3.14.3` then `uv venv --python 3.14.3` (or `uv venv`—see [`.python-version`](.python-version)).
+> Requires **Python 3.15.2** (not a pre-release alpha/beta). [uv](https://github.com/astral-sh/uv) is used in CI and is recommended locally: `uv python install 3.15.2` then `uv venv --python 3.15.2` (or `uv venv`—see [`.python-version`](.python-version)).
 > On **Ubuntu/Linux** servers, install build tools before `pip`/`uv pip install` if native-extension wheels are missing—see [deployment_linux/README.md](deployment_linux/README.md).
 
 First clone down the project in your desired directory
@@ -118,8 +118,8 @@ git clone https://github.com/ANIALLATOR114/SimplyTransport.git
 Create a virtual environment in the project root and install dependencies (example with uv):
 
 ```
-uv python install 3.14.3
-uv venv --python 3.14.3
+uv python install 3.15.2
+uv venv --python 3.15.2
 ```
 
 Activate the virtual environment (paths differ by OS):
@@ -140,10 +140,10 @@ uv pip install -r requirements-top-level.txt
 uv pip install -r requirements-dev.txt
 ```
 
-Alternatively, using the standard library only (the `python` you use must satisfy **3.14.3** or newer in the 3.14 line per `pyproject.toml`; check with `python --version`):
+Alternatively, using the standard library only (the `python` you use must satisfy **3.15.2** or newer in the 3.15 line per `pyproject.toml`; check with `python --version`):
 
 ```
-python3.14 -m venv .venv
+python3.15 -m venv .venv
 pip install -r requirements-top-level.txt
 pip install -r requirements-dev.txt
 ```
