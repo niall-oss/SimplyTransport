@@ -17,7 +17,7 @@ from SimplyTransport.api_contracts.map_contracts import (
 from SimplyTransport.domain.enums import Direction
 from SimplyTransport.domain.maps.enums import StaticStopMapTypes
 from SimplyTransport.domain.services.map_service import MapService, provide_map_service
-from SimplyTransport.lib.cache_keys import CacheKeys, key_builder_from_path
+from SimplyTransport.lib.cache_keys import CacheKeys, key_builder_from_path, vary_by_encoding
 
 __all__ = ["MapController"]
 
@@ -25,6 +25,7 @@ _MAP_JSON_STATIC_TTL_S = 86400
 _MAP_JSON_VEHICLE_TTL_S = 120
 
 
+@vary_by_encoding
 def _nearby_map_cache_key_builder(request: Request) -> str:
     """Match QueryParameter default for radius_meters when the query omits it."""
     radius = request.query_params.get("radius_meters")

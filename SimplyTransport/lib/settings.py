@@ -14,7 +14,7 @@ class AppSettings(BaseSettings):
     NAME: str = "SimplyTransport"
     LOG_LEVEL: str = "DEBUG"
 
-    VERSION: str = "1.2.0"  # Version bumping will cache bust static css/js files
+    VERSION: str = "1.2.1"  # Version bumping will cache bust static css/js files
     SECRET_KEY: str = "secret"
     API_TOKEN_TTL_SECONDS: int = 3600
     API_TOKEN_COOKIE_NAME: str = "st_access_token"
