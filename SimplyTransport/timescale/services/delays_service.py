@@ -2,8 +2,9 @@ from datetime import date, datetime, time, timedelta
 
 from SimplyTransport.domain.realtime.enums import REMOVED_TRIP_RELATIONSHIPS, ScheduleRelationship
 from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_model import (
-    is_due_arrival,
+    arrived_within,
     real_arrival_time,
+    stop_delay_seconds,
 )
 from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_repo import RTStopTimeOverlay
 from SimplyTransport.domain.realtime.trip.rt_trip_model import RTTripModel
@@ -24,24 +25,39 @@ from ..ts_stop_times.ts_stop_time_repo import TSStopTimeRepo
 logger = provide_logger(__name__)
 
 
-def delay_recording_cache_key(route_code: str, stop_id: str, scheduled_time: time) -> str:
+# A held bus's prediction keeps sliding forward to "now". Waiting until the arrival has stayed in
+# the past for a couple of minutes records the bus once it has really passed, not the first guess.
+RECORDING_SETTLE = timedelta(minutes=2)
+# Wider than the one-minute run interval so a late run, or a prediction that jumps
+# between polls, still catches the stop.
+RECORDING_LOOKBACK = timedelta(minutes=5)
+# Long enough that a prediction slipping back behind "now" is not recorded twice.
+RECORDING_DEDUPE_SECONDS = 3 * 60 * 60
+
+
+def delay_recording_cache_key(trip_id: str, stop_sequence: int) -> str:
     return CacheKeys.Delays.DELAYS_RECORDING_KEY_TEMPLATE.format(
-        route_code=route_code,
-        stop_id=stop_id,
-        scheduled_time=scheduled_time,
+        trip_id=trip_id,
+        stop_sequence=stop_sequence,
     )
 
 
-def due_delay_records(
+def has_settled_in_the_past(arrival: time, now: datetime) -> bool:
+    return arrived_within(arrival, RECORDING_SETTLE + RECORDING_LOOKBACK, now) and not arrived_within(
+        arrival, RECORDING_SETTLE, now
+    )
+
+
+def passed_stop_delay_records(
     schedules: list[StaticScheduleModel],
     overlay_trips: dict[str, RTTripModel],
     overlay_stop_times: dict[tuple[str, str, int], RTStopTimeOverlay],
     *,
     now: datetime | None = None,
-) -> list[TSStopTimeModel]:
-    """Timescale rows for overlayed stops whose real arrival is in the Due window."""
+) -> list[tuple[str, TSStopTimeModel]]:
+    """Recording cache key and Timescale row for each stop whose real arrival has settled in the past."""
     now = now or datetime.now()
-    records: list[TSStopTimeModel] = []
+    records: list[tuple[str, TSStopTimeModel]] = []
     for static in schedules:
         trip_id = static.trip.id
         rt_trip = overlay_trips.get(trip_id)
@@ -54,17 +70,20 @@ def due_delay_records(
         if overlay.exact_match and overlay.row.schedule_relationship == ScheduleRelationship.SKIPPED:
             continue
 
-        delay_in_seconds = max(overlay.row.arrival_delay or 0, overlay.row.departure_delay or 0)
+        delay_in_seconds = stop_delay_seconds(overlay.row)
         arrival = real_arrival_time(static.stop_time.arrival_time, delay_in_seconds, now)
-        if not is_due_arrival(arrival, now):
+        if not has_settled_in_the_past(arrival, now):
             continue
 
         records.append(
-            TSStopTimeModel(
-                stop_id=static.stop.id,
-                route_code=static.route.short_name,
-                scheduled_time=static.stop_time.arrival_time,
-                delay_in_seconds=delay_in_seconds,
+            (
+                delay_recording_cache_key(trip_id, static.stop_time.stop_sequence),
+                TSStopTimeModel(
+                    stop_id=static.stop.id,
+                    route_code=static.route.short_name,
+                    scheduled_time=static.stop_time.arrival_time,
+                    delay_in_seconds=delay_in_seconds,
+                ),
             )
         )
     return records
@@ -123,24 +142,20 @@ class DelaysService:
         )
 
         with get_app_tracer().start_as_current_span("DelaysService.build_records"):
-            objects_to_commit = due_delay_records(schedules, overlay_trips, overlay_stop_times)
+            candidates = passed_stop_delay_records(schedules, overlay_trips, overlay_stop_times)
 
-        keys_to_check = [
-            delay_recording_cache_key(row.route_code, row.stop_id, row.scheduled_time)
-            for row in objects_to_commit
-        ]
-        keys_in_cache = await self.redis_cache.check_keys_exist(keys_to_check)
+        keys_in_cache = await self.redis_cache.check_keys_exist([key for key, _ in candidates])
 
         filtered: list[TSStopTimeModel] = []
         keys_to_set: list[str] = []
-        for row, key in zip(objects_to_commit, keys_to_check, strict=True):
+        for key, row in candidates:
             if keys_in_cache.get(key, False):
                 continue
             filtered.append(row)
             keys_to_set.append(key)
 
         await self.ts_stop_time_repo.bulk_insert_delay_records(filtered, auto_commit=True)
-        await self.redis_cache.set_many_empty_keys(keys_to_set, expiration=60 * 5)
+        await self.redis_cache.set_many_empty_keys(keys_to_set, expiration=RECORDING_DEDUPE_SECONDS)
         number_of_delays_recorded = len(keys_to_set)
 
         logger.info(f"Recorded {number_of_delays_recorded} delays.")

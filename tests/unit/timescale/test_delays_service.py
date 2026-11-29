@@ -9,9 +9,10 @@ from SimplyTransport.domain.realtime.enums import ScheduleRelationship
 from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_repo import RTStopTimeOverlay
 from SimplyTransport.domain.schedule.static_schedule_model import StaticScheduleModel
 from SimplyTransport.timescale.services.delays_service import (
+    RECORDING_DEDUPE_SECONDS,
     DelaysService,
     delay_recording_cache_key,
-    due_delay_records,
+    passed_stop_delay_records,
 )
 
 
@@ -60,29 +61,63 @@ def _service() -> tuple[DelaysService, dict[str, Any]]:
     return DelaysService(**deps), deps
 
 
-@freeze_time("2025-03-21 12:06:30")
-def test_due_delay_records_keeps_just_arrived_overlay():
+def _rows(records: list[tuple[str, Any]]) -> list[Any]:
+    return [row for _, row in records]
+
+
+@freeze_time("2025-03-21 12:08:30")
+def test_passed_stop_delay_records_keeps_a_settled_arrival():
     static = _static()
-    records = due_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
     assert len(records) == 1
-    assert records[0].stop_id == "S1"
-    assert records[0].route_code == "4"
-    assert records[0].scheduled_time == time(12, 0)
-    assert records[0].delay_in_seconds == 360
+    key, row = records[0]
+    assert key == delay_recording_cache_key("T1", 1)
+    assert row.stop_id == "S1"
+    assert row.route_code == "4"
+    assert row.scheduled_time == time(12, 0)
+    assert row.delay_in_seconds == 360
 
 
-@freeze_time("2025-03-21 12:08:00")
-def test_due_delay_records_skips_when_more_than_a_minute_past():
+@freeze_time("2025-03-21 12:10:30")
+def test_passed_stop_delay_records_keeps_stop_passed_a_few_minutes_ago():
     static = _static()
-    records = due_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
+    assert len(_rows(records)) == 1
+
+
+@freeze_time("2025-03-21 12:13:30")
+def test_passed_stop_delay_records_skips_when_more_than_seven_minutes_past():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
     assert records == []
 
 
-@freeze_time("2025-03-21 12:06:30")
-def test_due_delay_records_skips_cancelled_trips():
+@freeze_time("2025-03-21 12:07:30")
+def test_passed_stop_delay_records_waits_for_the_arrival_to_settle():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
+    assert records == []
+
+
+@freeze_time("2025-03-21 12:05:59")
+def test_passed_stop_delay_records_skips_stop_not_reached_yet():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
+    assert records == []
+
+
+@freeze_time("2025-03-21 12:05:30")
+def test_passed_stop_delay_records_normalises_day_wrapped_delay():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=180 - 86_400)})
+    assert [row.delay_in_seconds for row in _rows(records)] == [180]
+
+
+@freeze_time("2025-03-21 12:08:30")
+def test_passed_stop_delay_records_skips_cancelled_trips():
     static = _static()
     trip = SimpleNamespace(schedule_relationship=ScheduleRelationship.CANCELED)
-    records = due_delay_records(
+    records = passed_stop_delay_records(
         [static],
         {"T1": trip},  # type: ignore[dict-item]
         {("T1", "S1", 1): _overlay(delay=360)},
@@ -90,10 +125,10 @@ def test_due_delay_records_skips_cancelled_trips():
     assert records == []
 
 
-@freeze_time("2025-03-21 12:00:30")
-def test_due_delay_records_skips_exact_skipped_stops():
+@freeze_time("2025-03-21 12:02:30")
+def test_passed_stop_delay_records_skips_exact_skipped_stops():
     static = _static()
-    records = due_delay_records(
+    records = passed_stop_delay_records(
         [static],
         {},
         {("T1", "S1", 1): _overlay(delay=0, rel=ScheduleRelationship.SKIPPED, exact=True)},
@@ -101,7 +136,7 @@ def test_due_delay_records_skips_exact_skipped_stops():
     assert records == []
 
 
-@freeze_time("2025-03-21 12:06:30")
+@freeze_time("2025-03-21 12:08:30")
 @pytest.mark.asyncio
 async def test_record_all_delays_loads_overlay_once():
     svc, deps = _service()
@@ -115,22 +150,22 @@ async def test_record_all_delays_loads_overlay_once():
     assert inserted[0].delay_in_seconds == 360
 
 
-@freeze_time("2025-03-21 12:06:30")
+@freeze_time("2025-03-21 12:08:30")
 @pytest.mark.asyncio
 async def test_record_all_delays_skips_keys_already_in_redis():
     svc, deps = _service()
-    key = delay_recording_cache_key("4", "S1", time(12, 0))
+    key = delay_recording_cache_key("T1", 1)
     deps["redis_cache"].check_keys_exist = AsyncMock(return_value={key: True})
     recorded = await svc.record_all_delays()
     assert recorded == 0
     inserted = deps["ts_stop_time_repo"].bulk_insert_delay_records.await_args.args[0]
     assert inserted == []
-    deps["redis_cache"].set_many_empty_keys.assert_awaited_once_with([], expiration=60 * 5)
+    deps["redis_cache"].set_many_empty_keys.assert_awaited_once_with([], expiration=RECORDING_DEDUPE_SECONDS)
 
 
-@freeze_time("2025-03-21 12:08:00")
+@freeze_time("2025-03-21 12:14:00")
 @pytest.mark.asyncio
-async def test_record_all_delays_records_zero_when_nothing_is_due():
+async def test_record_all_delays_records_zero_when_nothing_has_passed_recently():
     svc, deps = _service()
     recorded = await svc.record_all_delays()
     assert recorded == 0

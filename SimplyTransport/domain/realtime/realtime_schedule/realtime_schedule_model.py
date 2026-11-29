@@ -5,7 +5,17 @@ from ..enums import REMOVED_TRIP_RELATIONSHIPS, OnTimeStatus, ScheduleRelationsh
 from ..stop_time.rt_stop_time_model import RTStopTimeModel
 from ..trip.rt_trip_model import RTTripModel
 
-__all__ = ["RealtimeScheduleModel", "is_due_arrival", "minutes_until_arrival", "real_arrival_time"]
+__all__ = [
+    "RealtimeScheduleModel",
+    "arrived_within",
+    "is_due_arrival",
+    "minutes_until_arrival",
+    "normalise_day_wrapped_delay",
+    "real_arrival_time",
+    "stop_delay_seconds",
+]
+
+SECONDS_IN_DAY = 86_400
 
 
 def minutes_until_arrival(arrival: time, now: datetime | None = None) -> float:
@@ -19,14 +29,34 @@ def minutes_until_arrival(arrival: time, now: datetime | None = None) -> float:
     return (dt_arrival - now).total_seconds() / 60
 
 
+def arrived_within(arrival: time, window: timedelta, now: datetime | None = None) -> bool:
+    """True when ``arrival`` was strictly between 0 seconds and ``window`` ago."""
+    diff = minutes_until_arrival(arrival, now)
+    return -window.total_seconds() / 60 < diff < 0
+
+
 def is_due_arrival(arrival: time, now: datetime | None = None) -> bool:
     """True when ``arrival`` was strictly between 0 and 60 seconds ago.
 
     Matches ETA text ``Due``: exactly now is ``<1 min``, and exactly 60 seconds
     ago is ``Left``.
     """
-    diff = minutes_until_arrival(arrival, now)
-    return -1 < diff < 0
+    return arrived_within(arrival, timedelta(minutes=1), now)
+
+
+def normalise_day_wrapped_delay(delay_in_seconds: int) -> int:
+    """Bring a delay measured against the wrong service day (about ±24 h) back to the right day."""
+    if delay_in_seconds > SECONDS_IN_DAY // 2:
+        return delay_in_seconds - SECONDS_IN_DAY
+    if delay_in_seconds < -SECONDS_IN_DAY // 2:
+        return delay_in_seconds + SECONDS_IN_DAY
+    return delay_in_seconds
+
+
+def stop_delay_seconds(rt_stop_time: RTStopTimeModel) -> int:
+    return normalise_day_wrapped_delay(
+        max(rt_stop_time.arrival_delay or 0, rt_stop_time.departure_delay or 0)
+    )
 
 
 def real_arrival_time(scheduled: time, delay_in_seconds: int, now: datetime | None = None) -> time:
@@ -94,7 +124,7 @@ class RealtimeScheduleModel:
             self.on_time_status = OnTimeStatus.UNKNOWN
 
     def set_delay(self):
-        delay = max(self.rt_stop_time.arrival_delay or 0, self.rt_stop_time.departure_delay or 0)  # type: ignore
+        delay = stop_delay_seconds(self.rt_stop_time)  # type: ignore[arg-type]
         self.delay_in_seconds = delay
         self.delay = f"{delay // 60} min"
 
