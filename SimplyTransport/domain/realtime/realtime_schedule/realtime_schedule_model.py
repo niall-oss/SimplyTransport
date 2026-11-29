@@ -53,10 +53,12 @@ def normalise_day_wrapped_delay(delay_in_seconds: int) -> int:
     return delay_in_seconds
 
 
-def stop_delay_seconds(rt_stop_time: RTStopTimeModel) -> int:
-    return normalise_day_wrapped_delay(
-        max(rt_stop_time.arrival_delay or 0, rt_stop_time.departure_delay or 0)
-    )
+def stop_delay_seconds(rt_stop_time: RTStopTimeModel) -> int | None:
+    """The larger of the arrival and departure delays, or ``None`` when the feed gave neither."""
+    delays = [d for d in (rt_stop_time.arrival_delay, rt_stop_time.departure_delay) if d is not None]
+    if not delays:
+        return None
+    return normalise_day_wrapped_delay(max(delays))
 
 
 def real_arrival_time(scheduled: time, delay_in_seconds: int, now: datetime | None = None) -> time:
@@ -124,7 +126,7 @@ class RealtimeScheduleModel:
             self.on_time_status = OnTimeStatus.UNKNOWN
 
     def set_delay(self):
-        delay = stop_delay_seconds(self.rt_stop_time)  # type: ignore[arg-type]
+        delay = stop_delay_seconds(self.rt_stop_time) or 0  # type: ignore[arg-type]
         self.delay_in_seconds = delay
         self.delay = f"{delay // 60} min"
 

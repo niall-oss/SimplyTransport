@@ -19,6 +19,7 @@ class RTStopTimeOverlay:
 
     row: RTStopTimeModel
     exact_match: bool
+    sole_update_on_trip: bool = False
 
 
 def _pick_predecessor_carry_forward(
@@ -60,15 +61,16 @@ def overlay_for_static_schedule_row(
     delay forward from the latest predecessor (preferring non-SKIPPED rows), then earliest successor.
     """
     key = (trip_id, stop_id, stop_sequence)
+    sole_update = len({r.stop_sequence for r in trip_rows}) == 1
     exact = by_triple.get(key)
     if exact is not None:
-        return RTStopTimeOverlay(row=exact, exact_match=True)
+        return RTStopTimeOverlay(row=exact, exact_match=True, sole_update_on_trip=sole_update)
     row = _pick_predecessor_carry_forward(trip_rows, stop_sequence)
     if row is None:
         row = _pick_successor_carry_forward(trip_rows, stop_sequence)
     if row is None:
         return None
-    return RTStopTimeOverlay(row=row, exact_match=False)
+    return RTStopTimeOverlay(row=row, exact_match=False, sole_update_on_trip=sole_update)
 
 
 class RealtimeScheduleRepo:

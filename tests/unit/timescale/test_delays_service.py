@@ -37,9 +37,18 @@ def _static(*, trip_id: str = "T1", stop_id: str = "S1", arrival: time = time(12
     )
 
 
-def _overlay(*, delay: int = 360, rel: str = ScheduleRelationship.SCHEDULED, exact: bool = True):
-    row = SimpleNamespace(arrival_delay=delay, departure_delay=delay, schedule_relationship=rel)
-    return RTStopTimeOverlay(row=row, exact_match=exact)  # type: ignore[arg-type]
+def _overlay(
+    *,
+    delay: int | None = 360,
+    rel: str = ScheduleRelationship.SCHEDULED,
+    exact: bool = True,
+    sequence: int = 1,
+    sole_update: bool = False,
+):
+    row = SimpleNamespace(
+        arrival_delay=delay, departure_delay=delay, schedule_relationship=rel, stop_sequence=sequence
+    )
+    return RTStopTimeOverlay(row=row, exact_match=exact, sole_update_on_trip=sole_update)  # type: ignore[arg-type]
 
 
 def _service() -> tuple[DelaysService, dict[str, Any]]:
@@ -128,6 +137,44 @@ async def test_record_all_delays_loads_schedules_late_enough_to_still_be_passing
     kwargs = deps["schedule_service"].get_all_schedule_for_day_between_times.await_args.kwargs
     assert kwargs["start_time"] == time(11, 53)
     assert kwargs["end_time"] == time(14, 20)
+
+
+@freeze_time("2025-03-21 12:02:30")
+def test_passed_stop_delay_records_skips_stops_with_no_delay_information():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=None)})
+    assert records == []
+
+
+@freeze_time("2025-03-21 12:02:30")
+def test_passed_stop_delay_records_skips_zero_from_a_trip_only_updated_at_its_first_stop():
+    static = _static(sequence=12)
+    overlay = _overlay(delay=0, exact=False, sequence=1, sole_update=True)
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 12): overlay})
+    assert records == []
+
+
+@freeze_time("2025-03-21 12:02:30")
+def test_passed_stop_delay_records_keeps_first_stop_zero_when_the_trip_has_later_updates():
+    static = _static(sequence=5)
+    overlay = _overlay(delay=0, exact=False, sequence=1, sole_update=False)
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 5): overlay})
+    assert [row.delay_in_seconds for row in _rows(records)] == [0]
+
+
+@freeze_time("2025-03-21 12:02:30")
+def test_passed_stop_delay_records_keeps_exact_zero_delays():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=0)})
+    assert [row.delay_in_seconds for row in _rows(records)] == [0]
+
+
+@freeze_time("2025-03-21 12:08:30")
+def test_passed_stop_delay_records_keeps_delays_carried_from_later_stops():
+    static = _static(sequence=12)
+    overlay = _overlay(delay=360, exact=False, sequence=8)
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 12): overlay})
+    assert [row.delay_in_seconds for row in _rows(records)] == [360]
 
 
 @freeze_time("2025-03-21 12:05:30")

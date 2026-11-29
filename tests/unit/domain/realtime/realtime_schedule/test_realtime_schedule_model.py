@@ -10,6 +10,7 @@ from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_model i
     arrived_within,
     is_due_arrival,
     normalise_day_wrapped_delay,
+    stop_delay_seconds,
 )
 from SimplyTransport.domain.realtime.stop_time.rt_stop_time_model import RTStopTimeModel
 from SimplyTransport.domain.realtime.trip.rt_trip_model import RTTripModel
@@ -97,6 +98,20 @@ def test_delay_text_uses_minutes_from_max_delay():
 def test_delay_a_day_out_is_brought_back_to_the_service_day():
     model = RealtimeScheduleModel(_static("12:00:00"), rt_stop_time=_rt_stop(delay=-86_220))
     assert model.delay_in_seconds == 180
+
+
+def test_stop_delay_seconds_is_unknown_without_any_delay():
+    assert stop_delay_seconds(_rt_stop(delay=None)) is None
+
+
+def test_stop_delay_seconds_uses_whichever_delay_is_present():
+    row = cast(RTStopTimeModel, SimpleNamespace(arrival_delay=-120, departure_delay=None))
+    assert stop_delay_seconds(row) == -120
+
+
+def test_unknown_delay_still_shows_zero_on_the_board():
+    model = RealtimeScheduleModel(_static("12:00:00"), rt_stop_time=_rt_stop(delay=None))
+    assert model.delay_in_seconds == 0
 
 
 def test_normalise_day_wrapped_delay_leaves_ordinary_delays_alone():
