@@ -83,6 +83,22 @@ def test_overlay_all_skipped_predecessors_still_picks_latest_skipped():
     assert out.row.schedule_relationship == ScheduleRelationship.SKIPPED
 
 
+def test_overlay_marks_a_trip_whose_only_update_is_one_stop():
+    r1 = _row("S1", 1)
+    out = overlay_for_static_schedule_row("T1", "S5", 5, {}, cast(list[RTStopTimeModel], [r1]))
+    assert out is not None
+    assert out.sole_update_on_trip is True
+
+
+def test_overlay_gap_between_updates_carries_the_earlier_delay_forward():
+    rows = cast(list[RTStopTimeModel], [_row("S1", 1), _row("S9", 9), _row("S15", 15)])
+    for sequence, expected in ((5, 1), (9, 9), (12, 9), (20, 15)):
+        out = overlay_for_static_schedule_row("T1", f"S{sequence}", sequence, {}, rows)
+        assert out is not None
+        assert out.row.stop_sequence == expected
+        assert out.sole_update_on_trip is False
+
+
 def test_overlay_empty_trip_rows_returns_none():
     assert overlay_for_static_schedule_row("T1", "S10", 10, {}, []) is None
 

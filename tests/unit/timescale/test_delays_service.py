@@ -43,11 +43,12 @@ def _overlay(
     rel: str = ScheduleRelationship.SCHEDULED,
     exact: bool = True,
     sequence: int = 1,
+    sole_update: bool = False,
 ):
     row = SimpleNamespace(
         arrival_delay=delay, departure_delay=delay, schedule_relationship=rel, stop_sequence=sequence
     )
-    return RTStopTimeOverlay(row=row, exact_match=exact)  # type: ignore[arg-type]
+    return RTStopTimeOverlay(row=row, exact_match=exact, sole_update_on_trip=sole_update)  # type: ignore[arg-type]
 
 
 def _service() -> tuple[DelaysService, dict[str, Any]]:
@@ -146,11 +147,19 @@ def test_passed_stop_delay_records_skips_stops_with_no_delay_information():
 
 
 @freeze_time("2025-03-21 12:02:30")
-def test_passed_stop_delay_records_skips_zero_carried_forward_from_first_stop():
+def test_passed_stop_delay_records_skips_zero_from_a_trip_only_updated_at_its_first_stop():
     static = _static(sequence=12)
-    overlay = _overlay(delay=0, exact=False, sequence=1)
+    overlay = _overlay(delay=0, exact=False, sequence=1, sole_update=True)
     records = passed_stop_delay_records([static], {}, {("T1", "S1", 12): overlay})
     assert records == []
+
+
+@freeze_time("2025-03-21 12:02:30")
+def test_passed_stop_delay_records_keeps_first_stop_zero_when_the_trip_has_later_updates():
+    static = _static(sequence=5)
+    overlay = _overlay(delay=0, exact=False, sequence=1, sole_update=False)
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 5): overlay})
+    assert [row.delay_in_seconds for row in _rows(records)] == [0]
 
 
 @freeze_time("2025-03-21 12:02:30")

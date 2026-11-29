@@ -41,13 +41,17 @@ FIRST_STOP_SEQUENCE = 1
 
 
 def is_not_departed_placeholder(overlay: RTStopTimeOverlay, delay_in_seconds: int) -> bool:
-    """A zero delay carried forward from the first stop.
+    """A zero delay carried forward from a trip whose only update is its first stop.
 
     Feeds publish this for trips that have not left their first stop yet, so it says nothing
-    about when the bus reaches later stops.
+    about when the bus reaches later stops. A trip with further updates is being tracked, and
+    its first-stop delay still applies to the stops up to the next update.
     """
     return (
-        not overlay.exact_match and overlay.row.stop_sequence <= FIRST_STOP_SEQUENCE and delay_in_seconds == 0
+        overlay.sole_update_on_trip
+        and not overlay.exact_match
+        and overlay.row.stop_sequence <= FIRST_STOP_SEQUENCE
+        and delay_in_seconds == 0
     )
 
 
