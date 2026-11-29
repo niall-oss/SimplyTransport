@@ -11,7 +11,6 @@ from SimplyTransport.api_contracts.delays_contracts import (
 from SimplyTransport.lib.sqlalchemy_bulk import bulk_insert
 from sqlalchemy import Date, Select, Time, case, delete, exists, func, literal, literal_column, or_, select
 from sqlalchemy import cast as sql_cast
-from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
@@ -114,7 +113,7 @@ def nearest_reading_per_day(
     scheduled_time: time,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-) -> Select[TSStopTimeModel]:
+) -> Select[Any]:
     """One reading per scheduled day: the one scheduled closest to ``scheduled_time``.
 
     Matching within a tolerance keeps the history of a service when a timetable revision shifts
@@ -130,7 +129,7 @@ def nearest_reading_per_day(
             *_recorded_between(start_time, end_time),
             _runs_on_the_same_days_as(route_code, stop_id, scheduled_time, start_time, end_time),
         )
-        .ext(distinct_on(day))
+        .distinct(day)
         .order_by(day, _seconds_from(scheduled_time), TSStopTimeModel.Timestamp.desc())
     )
 
