@@ -1,4 +1,4 @@
-from datetime import time
+from datetime import datetime, time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -13,6 +13,7 @@ from SimplyTransport.timescale.services.delays_service import (
     DelaysService,
     delay_recording_cache_key,
     passed_stop_delay_records,
+    scheduled_time_window,
 )
 
 
@@ -104,6 +105,29 @@ def test_passed_stop_delay_records_skips_stop_not_reached_yet():
     static = _static()
     records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
     assert records == []
+
+
+@freeze_time("2025-03-21 13:53:00")
+def test_passed_stop_delay_records_keeps_buses_more_than_twenty_minutes_late():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=110 * 60)})
+    assert [row.delay_in_seconds for row in _rows(records)] == [110 * 60]
+
+
+def test_scheduled_time_window_reaches_back_past_the_lateness_limit():
+    start, end = scheduled_time_window(datetime(2025, 3, 21, 14, 0))
+    assert start == datetime(2025, 3, 21, 11, 53)
+    assert end == datetime(2025, 3, 21, 14, 20)
+
+
+@freeze_time("2025-03-21 14:00:00")
+@pytest.mark.asyncio
+async def test_record_all_delays_loads_schedules_late_enough_to_still_be_passing():
+    svc, deps = _service()
+    await svc.record_all_delays()
+    kwargs = deps["schedule_service"].get_all_schedule_for_day_between_times.await_args.kwargs
+    assert kwargs["start_time"] == time(11, 53)
+    assert kwargs["end_time"] == time(14, 20)
 
 
 @freeze_time("2025-03-21 12:05:30")

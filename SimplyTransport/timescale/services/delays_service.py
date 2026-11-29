@@ -33,6 +33,15 @@ RECORDING_SETTLE = timedelta(minutes=2)
 RECORDING_LOOKBACK = timedelta(minutes=5)
 # Long enough that a prediction slipping back behind "now" is not recorded twice.
 RECORDING_DEDUPE_SECONDS = 3 * 60 * 60
+# Bounds on how far a bus's predicted arrival can sit from its scheduled time and still be
+# recorded. Fewer than 0.1% of feed updates are later than two hours.
+MAX_RECORDED_LATENESS = timedelta(hours=2)
+MAX_RECORDED_EARLINESS = timedelta(minutes=20)
+
+
+def scheduled_time_window(now: datetime) -> tuple[datetime, datetime]:
+    """Scheduled arrivals that could have a predicted arrival inside the recording window."""
+    return now - RECORDING_SETTLE - RECORDING_LOOKBACK - MAX_RECORDED_LATENESS, now + MAX_RECORDED_EARLINESS
 
 
 def delay_recording_cache_key(trip_id: str, stop_sequence: int) -> str:
@@ -110,9 +119,9 @@ class DelaysService:
             int: The number of delays recorded.
         """
 
-        current_day = DayOfWeek(datetime.now().weekday())
-        start_time = datetime.now() - timedelta(minutes=20)
-        end_time = datetime.now() + timedelta(minutes=20)
+        now = datetime.now()
+        current_day = DayOfWeek(now.weekday())
+        start_time, end_time = scheduled_time_window(now)
         realtime_trip_ids = await self.realtime_service.get_distinct_realtime_trips()
         logger.info(
             f"Fetching schedules for {current_day} between {start_time} and {end_time} "
