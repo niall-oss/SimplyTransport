@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 
 from advanced_alchemy.repository import SQLAlchemyAsyncRepository
@@ -9,18 +9,143 @@ from SimplyTransport.api_contracts.delays_contracts import (
     TSStopTimeForGraph,
 )
 from SimplyTransport.lib.sqlalchemy_bulk import bulk_insert
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import Date, Select, Time, case, delete, exists, func, literal, literal_column, or_, select
+from sqlalchemy import cast as sql_cast
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute, aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from .ts_stop_time_model import TSStopTimeModel
 
 MAXIMUM_LIMIT = 180
+SECONDS_IN_DAY = 86_400
+# Timetable revisions move the same bus by up to about a minute and a half. Any wider would
+# start to pick up the neighbouring trip on routes that run every three minutes.
+SCHEDULE_DRIFT_TOLERANCE = timedelta(seconds=90)
 
 
 def maximum_timestamp() -> datetime:
     """Cutoff for delay queries: now minus ``MAXIMUM_LIMIT`` days (evaluated per call)."""
     return datetime.now() - timedelta(days=MAXIMUM_LIMIT)
+
+
+def _recorded_between(start_time: datetime | None, end_time: datetime | None) -> list[ColumnElement[bool]]:
+    conditions = [TSStopTimeModel.Timestamp > maximum_timestamp()]
+    if start_time:
+        conditions.append(TSStopTimeModel.Timestamp >= start_time.replace(tzinfo=None))
+    if end_time:
+        conditions.append(TSStopTimeModel.Timestamp <= end_time.replace(tzinfo=None))
+    return conditions
+
+
+def _shifted(scheduled_time: time, delta: timedelta) -> time:
+    return (datetime.combine(date(2000, 1, 2), scheduled_time) + delta).time()
+
+
+def _scheduled_near(scheduled_time: time) -> ColumnElement[bool]:
+    earliest = _shifted(scheduled_time, -SCHEDULE_DRIFT_TOLERANCE)
+    latest = _shifted(scheduled_time, SCHEDULE_DRIFT_TOLERANCE)
+    if earliest > latest:
+        return or_(TSStopTimeModel.scheduled_time >= earliest, TSStopTimeModel.scheduled_time <= latest)
+    return TSStopTimeModel.scheduled_time.between(earliest, latest)
+
+
+def _seconds_from(scheduled_time: time) -> ColumnElement[Any]:
+    seconds = func.abs(func.extract("epoch", TSStopTimeModel.scheduled_time - literal(scheduled_time)))
+    return func.least(seconds, SECONDS_IN_DAY - seconds)
+
+
+def _scheduled_date() -> ColumnElement[Any]:
+    """Date of the scheduled stop time, so a late bus recorded after midnight stays on its own day."""
+    scheduled_at = TSStopTimeModel.Timestamp - TSStopTimeModel.delay_in_seconds * literal_column(
+        "interval '1 second'"
+    )
+    shift = TSStopTimeModel.scheduled_time - sql_cast(scheduled_at, Time)
+    return sql_cast(scheduled_at, Date) + case(
+        (shift > literal_column("interval '12 hours'"), -1),
+        (shift < literal_column("interval '-12 hours'"), 1),
+        else_=0,
+    )
+
+
+def _weekday() -> ColumnElement[Any]:
+    return func.extract("isodow", _scheduled_date())
+
+
+def _runs_on_the_same_days_as(
+    route_code: str,
+    stop_id: str,
+    scheduled_time: time,
+    start_time: datetime | None,
+    end_time: datetime | None,
+) -> ColumnElement[bool]:
+    """Readings on the weekdays the exact scheduled time usually runs on.
+
+    Weekday, Saturday and Sunday timetables often put different buses within a minute of each
+    other. A weekday with under a quarter of the busiest weekday's readings (a bank holiday, say)
+    does not count. With no exact readings yet, such as on the first day of a new timetable, every
+    day matches.
+    """
+    exact_readings = (
+        select(_weekday().label("weekday"))
+        .where(
+            TSStopTimeModel.route_code == route_code,
+            TSStopTimeModel.stop_id == stop_id,
+            TSStopTimeModel.scheduled_time == scheduled_time,
+            *_recorded_between(start_time, end_time),
+        )
+        .subquery()
+    )
+    exact_days = (
+        select(exact_readings.c.weekday, func.count().label("readings"))
+        .group_by(exact_readings.c.weekday)
+        .cte("exact_days")
+    )
+    busiest = select(func.max(exact_days.c.readings)).scalar_subquery()
+    usual_days = select(exact_days.c.weekday).where(exact_days.c.readings * 4 >= busiest)
+    return or_(~exists(select(exact_days.c.weekday)), _weekday().in_(usual_days))
+
+
+def nearest_reading_per_day(
+    route_code: str,
+    stop_id: str,
+    scheduled_time: time,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+) -> Select[TSStopTimeModel]:
+    """One reading per scheduled day: the one scheduled closest to ``scheduled_time``.
+
+    Matching within a tolerance keeps the history of a service when a timetable revision shifts
+    its scheduled time by a few seconds. Only days the service usually runs on are included.
+    """
+    day = _scheduled_date()
+    return (
+        select(TSStopTimeModel)
+        .where(
+            TSStopTimeModel.route_code == route_code,
+            TSStopTimeModel.stop_id == stop_id,
+            _scheduled_near(scheduled_time),
+            *_recorded_between(start_time, end_time),
+            _runs_on_the_same_days_as(route_code, stop_id, scheduled_time, start_time, end_time),
+        )
+        .ext(distinct_on(day))
+        .order_by(day, _seconds_from(scheduled_time), TSStopTimeModel.Timestamp.desc())
+    )
+
+
+def _delay_statistics(delay: ColumnElement[Any] | InstrumentedAttribute[int]) -> list[ColumnElement[Any]]:
+    return [
+        func.avg(delay).label("avg_delay"),
+        func.max(delay).label("max_delay"),
+        func.min(delay).label("min_delay"),
+        func.stddev(delay).label("stddev_delay"),
+        func.percentile_cont(0.5).within_group(delay).label("p50_delay"),
+        func.percentile_cont(0.75).within_group(delay).label("p75_delay"),
+        func.percentile_cont(0.9).within_group(delay).label("p90_delay"),
+        func.count().label("samples"),
+    ]
 
 
 class TSStopTimeRepo(SQLAlchemyAsyncRepository[TSStopTimeModel]):  # type: ignore
@@ -35,62 +160,23 @@ class TSStopTimeRepo(SQLAlchemyAsyncRepository[TSStopTimeModel]):  # type: ignor
         end_time: datetime | None = None,
     ) -> TSStopTimeDelayAggregated | None:
         """
-        Retrieves delay statistics for a specific stop on a specific route at a given scheduled time.
-        Args:
-            route_code (str): The code of the route.
-            stop_id (str): The ID of the stop.
-            scheduled_time (time): The scheduled time of the stop.
-            start_time (datetime): The start time of the data.
-            end_time (datetime): The end time of the data.
-        Returns:
-            TSStopTimeDelay | None: An instance of TSStopTimeDelay containing delay statistics
-            if data is available, otherwise None.
+        Delay statistics for a route, optionally narrowed to one stop and scheduled time.
+
+        With both a stop and a scheduled time the statistics cover the nearest reading per day
+        (see ``nearest_reading_per_day``). Returns None when there are no samples.
         """
+        if stop_id and scheduled_time:
+            matched = nearest_reading_per_day(route_code, stop_id, scheduled_time, start_time, end_time)
+            statement = select(*_delay_statistics(matched.subquery().c.delay_in_seconds))
+        else:
+            conditions = [TSStopTimeModel.route_code == route_code, *_recorded_between(start_time, end_time)]
+            if stop_id:
+                conditions.append(TSStopTimeModel.stop_id == stop_id)
+            if scheduled_time:
+                conditions.append(TSStopTimeModel.scheduled_time == scheduled_time)
+            statement = select(*_delay_statistics(TSStopTimeModel.delay_in_seconds)).where(*conditions)
 
-        base_query = """
-        SELECT
-            AVG(delay_in_seconds) as avg_delay,
-            MAX(delay_in_seconds) as max_delay,
-            MIN(delay_in_seconds) as min_delay,
-            STDDEV(delay_in_seconds) as stddev_delay,
-            PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY delay_in_seconds) as p50_delay,
-            PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY delay_in_seconds) as p75_delay,
-            PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY delay_in_seconds) as p90_delay,
-            COUNT(*) as samples
-        FROM ts_stop_times
-        WHERE route_code = :route_code
-          AND "Timestamp" > :max_timestamp
-        """
-
-        if start_time:
-            base_query += ' AND "Timestamp" >= :start_time'
-        if end_time:
-            base_query += ' AND "Timestamp" <= :end_time'
-        if stop_id:
-            base_query += " AND stop_id = :stop_id"
-        if scheduled_time:
-            base_query += " AND scheduled_time = :scheduled_time"
-
-        statement = text(base_query)
-
-        params = {
-            "route_code": route_code,
-            "max_timestamp": maximum_timestamp(),
-        }
-
-        if start_time:
-            start_time = start_time.replace(tzinfo=None)
-            params["start_time"] = start_time
-        if end_time:
-            end_time = end_time.replace(tzinfo=None)
-            params["end_time"] = end_time
-        if stop_id:
-            params["stop_id"] = stop_id
-        if scheduled_time:
-            params["scheduled_time"] = scheduled_time
-
-        result = await self.session.execute(statement=statement, params=params)
-        row = result.fetchone()
+        row = (await self.session.execute(statement)).one_or_none()
 
         if row and row.samples > 0:
             return TSStopTimeDelayAggregated(
@@ -114,43 +200,14 @@ class TSStopTimeRepo(SQLAlchemyAsyncRepository[TSStopTimeModel]):  # type: ignor
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ) -> list[TSStopTimeModel]:
-        """
-        Retrieve delay information for a specific stop on a route at a scheduled time.
-        Args:
-            route_code (str): The code of the route.
-            stop_id (str): The ID of the stop.
-            scheduled_time (time): The scheduled time of the stop.
-            start_time (datetime | None, optional): The start time for filtering results. Defaults to None.
-            end_time (datetime | None, optional): The end time for filtering results. Defaults to None.
-        Returns:
-            List[TSStopTimeModel]: A list of TSStopTimeModel instances that match the criteria.
-        """
-
-        conditions = []
-        if start_time:
-            conditions.append(TSStopTimeModel.Timestamp >= start_time)
-        if end_time:
-            conditions.append(TSStopTimeModel.Timestamp <= end_time)
-
-        statement = (
-            select(TSStopTimeModel)
-            .where(
-                TSStopTimeModel.route_code == route_code,
-                TSStopTimeModel.stop_id == stop_id,
-                TSStopTimeModel.scheduled_time == scheduled_time,
-                TSStopTimeModel.Timestamp > maximum_timestamp(),
-            )
-            .order_by(TSStopTimeModel.Timestamp.desc())
-            .limit(MAXIMUM_LIMIT)
+        """The nearest reading per day for a stop, route and scheduled time, newest first."""
+        matched = aliased(
+            TSStopTimeModel,
+            nearest_reading_per_day(route_code, stop_id, scheduled_time, start_time, end_time).subquery(),
         )
-
-        if conditions:
-            statement = statement.where(*conditions)
-
+        statement = select(matched).order_by(matched.Timestamp.desc()).limit(MAXIMUM_LIMIT)
         result = await self.session.execute(statement)
-        rows = result.scalars().all()
-
-        return list(rows)
+        return list(result.scalars().all())
 
     async def get_truncated_delay_on_stop_on_route_on_time(
         self,
@@ -160,46 +217,17 @@ class TSStopTimeRepo(SQLAlchemyAsyncRepository[TSStopTimeModel]):  # type: ignor
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ) -> list[TSStopTimeForGraph]:
-        """
-        Retrieves a list of truncated delays for a specific stop on a route at a scheduled time.
-        Args:
-            route_code (str): The code of the route.
-            stop_id (str): The ID of the stop.
-            scheduled_time (time): The scheduled time of the stop.
-            start_time (datetime | None, optional): The start time for filtering the results.
-            Defaults to None.
-            end_time (datetime | None, optional): The end time for filtering the results.
-            Defaults to None.
-        Returns:
-            List[TSStopTimeForGraph]: A list of TSStopTimeForGraph objects containing the timestamp
-            and delay in seconds.
-        """
-
-        conditions = []
-        if start_time:
-            conditions.append(TSStopTimeModel.Timestamp >= start_time)
-        if end_time:
-            conditions.append(TSStopTimeModel.Timestamp <= end_time)
-
+        """Timestamp and delay of the nearest reading per day, newest first."""
+        matched = nearest_reading_per_day(
+            route_code, stop_id, scheduled_time, start_time, end_time
+        ).subquery()
         statement = (
-            select(TSStopTimeModel.Timestamp, TSStopTimeModel.delay_in_seconds)
-            .where(
-                TSStopTimeModel.route_code == route_code,
-                TSStopTimeModel.stop_id == stop_id,
-                TSStopTimeModel.scheduled_time == scheduled_time,
-                TSStopTimeModel.Timestamp > maximum_timestamp(),
-            )
-            .order_by(TSStopTimeModel.Timestamp.desc())
+            select(matched.c.Timestamp, matched.c.delay_in_seconds)
+            .order_by(matched.c.Timestamp.desc())
             .limit(MAXIMUM_LIMIT)
         )
-
-        if conditions:
-            statement = statement.where(*conditions)
-
         result = await self.session.execute(statement)
-        rows = result.all()
-
-        return [TSStopTimeForGraph(timestamp=row[0], delay_in_seconds=row[1]) for row in rows]
+        return [TSStopTimeForGraph(timestamp=row[0], delay_in_seconds=row[1]) for row in result.all()]
 
     async def delete_old_delays(self, cutoff_time: datetime) -> int:
         """
