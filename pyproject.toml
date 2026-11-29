@@ -43,6 +43,10 @@ dev = [
     "coverage==7.17.5",
 ]
 
+[tool.uv]
+# Older uv releases cannot download the Python version in .python-version
+required-version = ">=0.13.9"
+
 [tool.coverage.run]
 dynamic_context = "test_function"
 

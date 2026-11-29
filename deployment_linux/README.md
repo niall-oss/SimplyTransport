@@ -16,4 +16,4 @@ The canonical runtime is **Python 3.15.2**; [`pyproject.toml`](../pyproject.toml
 3. If a dependency has no wheel and compiles a C extension, install build tools first: `sudo apt install -y build-essential python3-dev`.
 4. Reload the app: `supervisorctl restart simplytransport` (or your equivalent).
 
-`deploy.sh` runs `git pull`, then `uv sync --locked --no-dev` into `venv`, then restarts Supervisor. `uv sync` makes `venv` match [`uv.lock`](../uv.lock) exactly: it upgrades, downgrades and removes packages as needed, so the server runs the same versions CI tested. If the Python version in the lock no longer matches `venv`, uv recreates it.
+`deploy.sh` runs `git pull`, re-runs the freshly pulled script, then `uv sync --locked --no-dev` into `venv`, then restarts Supervisor. It stops at the first failed step without restarting the app. If uv is older than `required-version` in `pyproject.toml`, run `uv self update` first. `uv sync` makes `venv` match [`uv.lock`](../uv.lock) exactly: it upgrades, downgrades and removes packages as needed, so the server runs the same versions CI tested. If the Python version in the lock no longer matches `venv`, uv recreates it.
