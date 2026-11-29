@@ -9,7 +9,7 @@ from SimplyTransport.api_contracts.delays_contracts import (
     TSStopTimeForGraph,
 )
 from SimplyTransport.lib.sqlalchemy_bulk import bulk_insert
-from sqlalchemy import Date, Select, delete, func, literal, or_, select
+from sqlalchemy import Date, Select, Time, case, delete, exists, func, literal, literal_column, or_, select
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.engine import CursorResult
@@ -57,6 +57,57 @@ def _seconds_from(scheduled_time: time) -> ColumnElement[Any]:
     return func.least(seconds, SECONDS_IN_DAY - seconds)
 
 
+def _scheduled_date() -> ColumnElement[Any]:
+    """Date of the scheduled stop time, so a late bus recorded after midnight stays on its own day."""
+    scheduled_at = TSStopTimeModel.Timestamp - TSStopTimeModel.delay_in_seconds * literal_column(
+        "interval '1 second'"
+    )
+    shift = TSStopTimeModel.scheduled_time - sql_cast(scheduled_at, Time)
+    return sql_cast(scheduled_at, Date) + case(
+        (shift > literal_column("interval '12 hours'"), -1),
+        (shift < literal_column("interval '-12 hours'"), 1),
+        else_=0,
+    )
+
+
+def _weekday() -> ColumnElement[Any]:
+    return func.extract("isodow", _scheduled_date())
+
+
+def _runs_on_the_same_days_as(
+    route_code: str,
+    stop_id: str,
+    scheduled_time: time,
+    start_time: datetime | None,
+    end_time: datetime | None,
+) -> ColumnElement[bool]:
+    """Readings on the weekdays the exact scheduled time usually runs on.
+
+    Weekday, Saturday and Sunday timetables often put different buses within a minute of each
+    other. A weekday with under a quarter of the busiest weekday's readings (a bank holiday, say)
+    does not count. With no exact readings yet, such as on the first day of a new timetable, every
+    day matches.
+    """
+    exact_readings = (
+        select(_weekday().label("weekday"))
+        .where(
+            TSStopTimeModel.route_code == route_code,
+            TSStopTimeModel.stop_id == stop_id,
+            TSStopTimeModel.scheduled_time == scheduled_time,
+            *_recorded_between(start_time, end_time),
+        )
+        .subquery()
+    )
+    exact_days = (
+        select(exact_readings.c.weekday, func.count().label("readings"))
+        .group_by(exact_readings.c.weekday)
+        .cte("exact_days")
+    )
+    busiest = select(func.max(exact_days.c.readings)).scalar_subquery()
+    usual_days = select(exact_days.c.weekday).where(exact_days.c.readings * 4 >= busiest)
+    return or_(~exists(select(exact_days.c.weekday)), _weekday().in_(usual_days))
+
+
 def nearest_reading_per_day(
     route_code: str,
     stop_id: str,
@@ -64,12 +115,12 @@ def nearest_reading_per_day(
     start_time: datetime | None = None,
     end_time: datetime | None = None,
 ) -> Select[TSStopTimeModel]:
-    """One reading per day: the one scheduled closest to ``scheduled_time``.
+    """One reading per scheduled day: the one scheduled closest to ``scheduled_time``.
 
     Matching within a tolerance keeps the history of a service when a timetable revision shifts
-    its scheduled time by a few seconds.
+    its scheduled time by a few seconds. Only days the service usually runs on are included.
     """
-    day = sql_cast(TSStopTimeModel.Timestamp, Date)
+    day = _scheduled_date()
     return (
         select(TSStopTimeModel)
         .where(
@@ -77,6 +128,7 @@ def nearest_reading_per_day(
             TSStopTimeModel.stop_id == stop_id,
             _scheduled_near(scheduled_time),
             *_recorded_between(start_time, end_time),
+            _runs_on_the_same_days_as(route_code, stop_id, scheduled_time, start_time, end_time),
         )
         .ext(distinct_on(day))
         .order_by(day, _seconds_from(scheduled_time), TSStopTimeModel.Timestamp.desc())

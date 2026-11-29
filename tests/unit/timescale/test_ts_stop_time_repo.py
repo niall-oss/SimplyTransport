@@ -57,8 +57,16 @@ def _postgres_sql(statement) -> str:
 
 def test_nearest_reading_per_day_keeps_one_reading_per_day_within_the_tolerance():
     sql = _postgres_sql(nearest_reading_per_day("15", "S1", time(21, 4, 15)))
-    assert 'DISTINCT ON (CAST(ts_stop_times."Timestamp" AS DATE))' in sql
+    assert 'SELECT DISTINCT ON (CAST(ts_stop_times."Timestamp" - ts_stop_times.delay_in_seconds' in sql
     assert "BETWEEN '21:02:45' AND '21:05:45'" in sql
+
+
+def test_nearest_reading_per_day_keeps_to_the_days_the_exact_time_runs_on():
+    sql = _postgres_sql(nearest_reading_per_day("15", "S1", time(21, 4, 15)))
+    assert "WITH exact_days AS" in sql
+    assert "ts_stop_times.scheduled_time = '21:04:15'" in sql
+    assert "EXTRACT(isodow FROM" in sql
+    assert "exact_days.readings * 4 >=" in sql
 
 
 def test_nearest_reading_per_day_wraps_the_tolerance_around_midnight():
