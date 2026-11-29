@@ -55,6 +55,18 @@ def is_not_departed_placeholder(overlay: RTStopTimeOverlay, delay_in_seconds: in
     )
 
 
+# GTFS service days run past midnight (stop times such as 25:30), so the previous service day's
+# trips are still running in the early hours.
+PREVIOUS_SERVICE_DAY_RUNS_UNTIL = time(4, 0)
+
+
+def service_dates_running(now: datetime) -> list[date]:
+    today = now.date()
+    if now.time() < PREVIOUS_SERVICE_DAY_RUNS_UNTIL:
+        return [today - timedelta(days=1), today]
+    return [today]
+
+
 def scheduled_time_window(now: datetime) -> tuple[datetime, datetime]:
     """Scheduled arrivals that could have a predicted arrival inside the recording window."""
     return now - RECORDING_SETTLE - RECORDING_LOOKBACK - MAX_RECORDED_LATENESS, now + MAX_RECORDED_EARLINESS
@@ -138,31 +150,20 @@ class DelaysService:
         """
 
         now = datetime.now()
-        current_day = DayOfWeek(now.weekday())
         start_time, end_time = scheduled_time_window(now)
         realtime_trip_ids = await self.realtime_service.get_distinct_realtime_trips()
-        logger.info(
-            f"Fetching schedules for {current_day} between {start_time} and {end_time} "
-            f"using {len(realtime_trip_ids)} trips."
-        )
 
-        schedules = await self.schedule_service.get_all_schedule_for_day_between_times(
-            day=current_day, start_time=start_time.time(), end_time=end_time.time(), trips=realtime_trip_ids
-        )
-        logger.info(f"Found {len(schedules)} schedules.")
-
-        on_date = date.today()
-        schedules = await self.schedule_service.remove_exceptions_and_inactive_calendars(
-            schedules, on_date=on_date
-        )
-        logger.info(f"Removed exceptions and inactive calendars. {len(schedules)} schedules remaining.")
-        schedules = await self.schedule_service.add_in_added_exceptions(
-            schedules,
-            on_date=on_date,
-            start_time=start_time.time(),
-            end_time=end_time.time(),
-            trips=realtime_trip_ids,
-        )
+        schedules: list[StaticScheduleModel] = []
+        seen: set[tuple[str, int]] = set()
+        for service_date in service_dates_running(now):
+            for schedule in await self._schedules_for_service_date(
+                service_date, start_time.time(), end_time.time(), realtime_trip_ids
+            ):
+                key = (schedule.trip.id, schedule.stop_time.stop_sequence)
+                if key not in seen:
+                    seen.add(key)
+                    schedules.append(schedule)
+        logger.info(f"Found {len(schedules)} schedules between {start_time} and {end_time}.")
 
         overlay_trips, overlay_stop_times = await self.realtime_service.load_recent_rt_overlay_for_schedules(
             schedules
@@ -187,6 +188,19 @@ class DelaysService:
 
         logger.info(f"Recorded {number_of_delays_recorded} delays.")
         return number_of_delays_recorded
+
+    async def _schedules_for_service_date(
+        self, service_date: date, start_time: time, end_time: time, trips: list[str]
+    ) -> list[StaticScheduleModel]:
+        schedules = await self.schedule_service.get_all_schedule_for_day_between_times(
+            day=DayOfWeek(service_date.weekday()), start_time=start_time, end_time=end_time, trips=trips
+        )
+        schedules = await self.schedule_service.remove_exceptions_and_inactive_calendars(
+            schedules, on_date=service_date
+        )
+        return await self.schedule_service.add_in_added_exceptions(
+            schedules, on_date=service_date, start_time=start_time, end_time=end_time, trips=trips
+        )
 
     async def cleanup_old_delays(self) -> int:
         """
