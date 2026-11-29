@@ -6,7 +6,10 @@ from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 # the module held at import time; if that happens before instrument(), we keep the unwrapped
 # function and never attach EngineTracer (no query spans — only the global Engine.connect wrap
 # shows "connect").
-SQLAlchemyInstrumentor().instrument(enable_commenter=True)
+# 0.66b2 declares sqlalchemy < 2.1 and would skip instrumenting. The upstream fix
+# (open-telemetry/opentelemetry-python-contrib#5120) only raises that cap, so the check is safe to
+# skip. Drop skip_dep_check once a release with that fix is locked.
+SQLAlchemyInstrumentor().instrument(enable_commenter=True, skip_dep_check=True)
 
 from advanced_alchemy.config import AsyncSessionConfig  # noqa: E402
 from advanced_alchemy.extensions.litestar.plugins import (  # noqa: E402

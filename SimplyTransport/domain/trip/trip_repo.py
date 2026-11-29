@@ -4,6 +4,7 @@ from advanced_alchemy.exceptions import NotFoundError
 from advanced_alchemy.repository import SQLAlchemyAsyncRepository
 from litestar.di import NamedDependency
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .trip_model import TripModel
@@ -21,7 +22,7 @@ class TripRepo(SQLAlchemyAsyncRepository[TripModel]):  # type: ignore[type-var]
             select(TripModel)
             .where(TripModel.route_id.in_(route_ids))
             .where(TripModel.direction == direction)
-            .distinct(TripModel.route_id)
+            .ext(distinct_on(TripModel.route_id))
         )
 
         return result.scalars().all()
@@ -33,7 +34,7 @@ class TripRepo(SQLAlchemyAsyncRepository[TripModel]):  # type: ignore[type-var]
             select(TripModel)
             .where(TripModel.route_id == route_id)
             .where(TripModel.direction == direction)
-            .distinct(TripModel.route_id)
+            .ext(distinct_on(TripModel.route_id))
             .limit(1)
         )
         trip = result.scalars().first()

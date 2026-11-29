@@ -106,8 +106,8 @@ This extends the standard litestar cli. You can view all the commands by just ru
 # Installation
 
 > [!NOTE]
-> Requires **Python 3.15.2** (not a pre-release alpha/beta). [uv](https://github.com/astral-sh/uv) is used in CI and is recommended locally: `uv python install 3.15.2` then `uv venv --python 3.15.2` (or `uv venv`—see [`.python-version`](.python-version)).
-> On **Ubuntu/Linux** servers, install build tools before `pip`/`uv pip install` if native-extension wheels are missing—see [deployment_linux/README.md](deployment_linux/README.md).
+> Requires **Python 3.15.2** (not a pre-release alpha/beta) and [uv](https://github.com/astral-sh/uv). Dependencies are declared in [`pyproject.toml`](pyproject.toml) and every version, including transitive ones, is pinned in [`uv.lock`](uv.lock). Local dev, CI, Docker and the server all install from that lock.
+> On **Ubuntu/Linux** servers, install build tools before `uv sync` if native-extension wheels are missing—see [deployment_linux/README.md](deployment_linux/README.md).
 
 First clone down the project in your desired directory
 
@@ -115,11 +115,11 @@ First clone down the project in your desired directory
 git clone https://github.com/ANIALLATOR114/SimplyTransport.git
 ```
 
-Create a virtual environment in the project root and install dependencies (example with uv):
+Create the virtual environment (`.venv`) and install every dependency, including the dev group, exactly as locked:
 
 ```
 uv python install 3.15.2
-uv venv --python 3.15.2
+uv sync
 ```
 
 Activate the virtual environment (paths differ by OS):
@@ -135,18 +135,9 @@ source .venv/bin/activate
 source .venv/Scripts/activate
 ```
 
-```
-uv pip install -r requirements-top-level.txt
-uv pip install -r requirements-dev.txt
-```
+Or skip activating and prefix commands with `uv run`, for example `uv run litestar run`.
 
-Alternatively, using the standard library only (the `python` you use must satisfy **3.15.2** or newer in the 3.15 line per `pyproject.toml`; check with `python --version`):
-
-```
-python3.15 -m venv .venv
-pip install -r requirements-top-level.txt
-pip install -r requirements-dev.txt
-```
+To add or upgrade a dependency, use `uv add <package>` or `uv lock --upgrade-package <package>`, then commit `pyproject.toml` and `uv.lock` together.
 
 Create a copy of .env.example and populate it with your environment variables
 
@@ -551,7 +542,7 @@ The hooks are configured to run Ruff with the same settings as the CI pipeline.
 Install development dependencies:
 
 ```bash
-pip install -r requirements-dev.txt
+uv sync
 pre-commit install
 ```
 
@@ -595,8 +586,8 @@ ruff check --fix .
 ### Configuration Files
 
 - `.pre-commit-config.yaml`: Pre-commit hook configuration
-- `pyproject.toml`: Ruff configuration
-- `requirements-dev.txt`: Development dependencies
+- `pyproject.toml`: Dependencies (including the `dev` group) and Ruff configuration
+- `uv.lock`: Exact versions of every dependency
 
 ### Pyright - Type checking
 

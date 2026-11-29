@@ -10,12 +10,10 @@ The canonical runtime is **Python 3.15.2**; [`pyproject.toml`](../pyproject.toml
 
    ```bash
    rm -rf venv
-   uv venv --python 3.15.2 venv
-   source venv/bin/activate
-   uv pip install -r requirements-top-level.txt
+   UV_PROJECT_ENVIRONMENT=venv uv sync --locked --no-dev
    ```
 
 3. If a dependency has no wheel and compiles a C extension, install build tools first: `sudo apt install -y build-essential python3-dev`.
 4. Reload the app: `supervisorctl restart simplytransport` (or your equivalent).
 
-`deploy.sh` runs `git pull`, `uv pip install -r requirements-top-level.txt` into `venv`, then restarts Supervisor. It does not upgrade the Python interpreter—recreate `venv` manually when you change the runtime version (see above).
+`deploy.sh` runs `git pull`, then `uv sync --locked --no-dev` into `venv`, then restarts Supervisor. `uv sync` makes `venv` match [`uv.lock`](../uv.lock) exactly: it upgrades, downgrades and removes packages as needed, so the server runs the same versions CI tested. If the Python version in the lock no longer matches `venv`, uv recreates it.
