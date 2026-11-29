@@ -1,10 +1,11 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from freezegun import freeze_time
+from SimplyTransport.domain.enums import DayOfWeek
 from SimplyTransport.domain.realtime.enums import ScheduleRelationship
 from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_repo import RTStopTimeOverlay
 from SimplyTransport.domain.schedule.static_schedule_model import StaticScheduleModel
@@ -14,6 +15,7 @@ from SimplyTransport.timescale.services.delays_service import (
     delay_recording_cache_key,
     passed_stop_delay_records,
     scheduled_time_window,
+    service_dates_running,
 )
 
 
@@ -242,6 +244,31 @@ async def test_record_all_delays_records_zero_when_nothing_has_passed_recently()
     assert recorded == 0
     inserted = deps["ts_stop_time_repo"].bulk_insert_delay_records.await_args.args[0]
     assert inserted == []
+
+
+def test_service_dates_running_include_the_previous_day_in_the_early_hours():
+    assert service_dates_running(datetime(2025, 3, 21, 0, 30)) == [date(2025, 3, 20), date(2025, 3, 21)]
+    assert service_dates_running(datetime(2025, 3, 21, 3, 59)) == [date(2025, 3, 20), date(2025, 3, 21)]
+    assert service_dates_running(datetime(2025, 3, 21, 4, 0)) == [date(2025, 3, 21)]
+
+
+@freeze_time("2025-03-21 00:30:00")
+@pytest.mark.asyncio
+async def test_record_all_delays_loads_last_nights_trips_after_midnight():
+    svc, deps = _service()
+    await svc.record_all_delays()
+    schedule_service = deps["schedule_service"]
+    days = [
+        call.kwargs["day"] for call in schedule_service.get_all_schedule_for_day_between_times.await_args_list
+    ]
+    assert days == [DayOfWeek.THURSDAY, DayOfWeek.FRIDAY]
+    dates = [
+        call.kwargs["on_date"]
+        for call in schedule_service.remove_exceptions_and_inactive_calendars.await_args_list
+    ]
+    assert dates == [date(2025, 3, 20), date(2025, 3, 21)]
+    overlay_schedules = deps["realtime_service"].load_recent_rt_overlay_for_schedules.await_args.args[0]
+    assert len(overlay_schedules) == 1
 
 
 @pytest.mark.asyncio
