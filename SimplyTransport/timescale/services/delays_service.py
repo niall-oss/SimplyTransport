@@ -37,6 +37,18 @@ RECORDING_DEDUPE_SECONDS = 3 * 60 * 60
 # recorded. Fewer than 0.1% of feed updates are later than two hours.
 MAX_RECORDED_LATENESS = timedelta(hours=2)
 MAX_RECORDED_EARLINESS = timedelta(minutes=20)
+FIRST_STOP_SEQUENCE = 1
+
+
+def is_not_departed_placeholder(overlay: RTStopTimeOverlay, delay_in_seconds: int) -> bool:
+    """A zero delay carried forward from the first stop.
+
+    Feeds publish this for trips that have not left their first stop yet, so it says nothing
+    about when the bus reaches later stops.
+    """
+    return (
+        not overlay.exact_match and overlay.row.stop_sequence <= FIRST_STOP_SEQUENCE and delay_in_seconds == 0
+    )
 
 
 def scheduled_time_window(now: datetime) -> tuple[datetime, datetime]:
@@ -80,6 +92,8 @@ def passed_stop_delay_records(
             continue
 
         delay_in_seconds = stop_delay_seconds(overlay.row)
+        if delay_in_seconds is None or is_not_departed_placeholder(overlay, delay_in_seconds):
+            continue
         arrival = real_arrival_time(static.stop_time.arrival_time, delay_in_seconds, now)
         if not has_settled_in_the_past(arrival, now):
             continue
