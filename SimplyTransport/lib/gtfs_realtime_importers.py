@@ -1,11 +1,10 @@
 import asyncio
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from json import JSONDecodeError
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import httpx
 import rich.progress as rp
@@ -13,12 +12,10 @@ from SimplyTransport.lib.tracing import CreateSpan, get_app_tracer
 from sqlalchemy import delete, select
 
 from ..domain.realtime.enums import ScheduleRelationship
-from ..domain.realtime.realtime_schedule.realtime_schedule_model import normalise_day_wrapped_delay
 from ..domain.realtime.stop_time.rt_stop_time_model import RTStopTimeModel
 from ..domain.realtime.trip.rt_trip_model import RTTripModel
 from ..domain.realtime.vehicle.rt_vehicle_model import RTVehicleModel
 from ..domain.stop.stop_model import StopModel
-from ..domain.stop_times.stop_time_model import StopTimeModel
 from ..domain.trip.trip_model import TripModel
 from . import time_date_conversions as tdc
 from .db.database import async_session_factory, get_async_engine
@@ -82,10 +79,6 @@ RT_VEHICLE_DEDUP_INDEXES = (0, 5)
 RT_TRIP_ID_SEQUENCE = "rt_trip_id_seq"
 RT_STOP_TIME_ID_SEQUENCE = "rt_stop_time_id_seq"
 RT_VEHICLE_ID_SEQUENCE = "rt_vehicle_id_seq"
-# Static GTFS times are local to the agency, while feed times are Unix timestamps.
-FEED_TIMEZONE = ZoneInfo("Europe/Dublin")
-
-type ScheduledStopTimes = Mapping[tuple[str, int], tuple[time, time]]
 
 
 @dataclass(frozen=True)
@@ -226,24 +219,6 @@ async def load_realtime_lookups(
     return RealtimeImportSharedContext(trip_dir=trip_dir), stops_in_db
 
 
-async def load_scheduled_stop_times(dataset: str, trip_ids: set[str]) -> ScheduledStopTimes:
-    """Static arrival and departure times keyed by (trip_id, stop_sequence) for ``trip_ids``."""
-    if not trip_ids:
-        return {}
-    async with async_session_factory() as session:
-        result = await session.execute(
-            select(
-                StopTimeModel.trip_id,
-                StopTimeModel.stop_sequence,
-                StopTimeModel.arrival_time,
-                StopTimeModel.departure_time,
-            ).where(StopTimeModel.dataset == dataset, StopTimeModel.trip_id.in_(trip_ids))
-        )
-        return {
-            (row.trip_id, row.stop_sequence): (row.arrival_time, row.departure_time) for row in result.all()
-        }
-
-
 async def load_realtime_import_shared_context(
     dataset: str, trip_ids: set[str]
 ) -> RealtimeImportSharedContext:
@@ -306,43 +281,6 @@ def collect_trip_update_feed_ids(data: dict) -> tuple[set[str], set[str]]:
     return trip_ids, stop_ids
 
 
-def _has_time_but_no_delay(event: dict[str, Any] | None) -> bool:
-    return event is not None and event.get("delay") is None and event.get("time") is not None
-
-
-def collect_trips_with_predicted_times_only(data: dict) -> set[str]:
-    """Trip ids with a stop update that gives an absolute predicted time instead of a delay."""
-    trip_ids: set[str] = set()
-    for item in data.get("entity", []):
-        trip_update = item.get("trip_update") or {}
-        tid = _effective_trip_id_for_trip_update(trip_update) if trip_update else None
-        if not tid:
-            continue
-        for stop_time in trip_update.get("stop_time_update", []):
-            if _has_time_but_no_delay(stop_time.get("arrival")) or _has_time_but_no_delay(
-                stop_time.get("departure")
-            ):
-                trip_ids.add(tid)
-                break
-    return trip_ids
-
-
-def delay_from_predicted_time(predicted_unix_time: int | str, scheduled: time) -> int:
-    predicted = datetime.fromtimestamp(int(predicted_unix_time), tz=FEED_TIMEZONE).replace(tzinfo=None)
-    scheduled_at = datetime.combine(predicted.date(), scheduled)
-    return normalise_day_wrapped_delay(int((predicted - scheduled_at).total_seconds()))
-
-
-def _stop_event_delay(event: dict[str, Any] | None, scheduled: time | None) -> int | None:
-    if not event:
-        return None
-    if event.get("delay") is not None:
-        return event["delay"]
-    if event.get("time") is not None and scheduled is not None:
-        return delay_from_predicted_time(event["time"], scheduled)
-    return None
-
-
 def collect_vehicle_trip_ids(data: dict) -> set[str]:
     trip_ids: set[str] = set()
     for item in data.get("entity", []):
@@ -358,7 +296,6 @@ def build_rt_trip_and_stop_time_records(
     trip_dir: dict[str, tuple[str, int]],
     stops_in_db: frozenset[str],
     *,
-    scheduled_times: ScheduledStopTimes | None = None,
     created_at: datetime | None = None,
     progress: rp.Progress | None = None,
     task_id: int | None = None,
@@ -428,17 +365,16 @@ def build_rt_trip_and_stop_time_records(
                     continue
 
                 st_rel = stop_time.get("schedule_relationship") or ScheduleRelationship.SCHEDULED.value
-                scheduled_arrival, scheduled_departure = (scheduled_times or {}).get(
-                    (eff_trip_id, stop_seq), (None, None)
-                )
+                arrival = stop_time.get("arrival") or {}
+                departure = stop_time.get("departure") or {}
                 stop_records.append(
                     rt_stop_time_record(
                         sid,
                         eff_trip_id,
                         stop_seq,
                         st_rel,
-                        _stop_event_delay(stop_time.get("arrival"), scheduled_arrival),
-                        _stop_event_delay(stop_time.get("departure"), scheduled_departure),
+                        arrival.get("delay"),
+                        departure.get("delay"),
                         entity_id,
                         dataset,
                         created_at,
@@ -563,9 +499,6 @@ class RealTimeImporter:
             trip_ids, stop_ids = collect_trip_update_feed_ids(data)
 
         shared, stops_in_db = await load_realtime_lookups(self.dataset, trip_ids, stop_ids)
-        scheduled_times = await load_scheduled_stop_times(
-            self.dataset, collect_trips_with_predicted_times_only(data) & shared.trip_dir.keys()
-        )
 
         with tracer.start_as_current_span("RealTimeImporter.build_records"):
             trip_records, stop_records = build_rt_trip_and_stop_time_records(
@@ -573,7 +506,6 @@ class RealTimeImporter:
                 self.dataset,
                 shared.trip_dir,
                 stops_in_db,
-                scheduled_times=scheduled_times,
                 progress=progress,
                 task_id=task,
             )
