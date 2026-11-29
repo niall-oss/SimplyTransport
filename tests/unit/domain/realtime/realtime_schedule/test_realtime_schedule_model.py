@@ -1,4 +1,4 @@
-from datetime import time
+from datetime import time, timedelta
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -7,7 +7,9 @@ from freezegun import freeze_time
 from SimplyTransport.domain.realtime.enums import OnTimeStatus, ScheduleRelationship
 from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_model import (
     RealtimeScheduleModel,
+    arrived_within,
     is_due_arrival,
+    normalise_day_wrapped_delay,
 )
 from SimplyTransport.domain.realtime.stop_time.rt_stop_time_model import RTStopTimeModel
 from SimplyTransport.domain.realtime.trip.rt_trip_model import RTTripModel
@@ -90,6 +92,27 @@ def test_delay_text_uses_minutes_from_max_delay():
     model = RealtimeScheduleModel(_static("12:00:00"), rt_stop_time=_rt_stop(delay=185))
     assert model.delay_in_seconds == 185
     assert model.delay == "3 min"
+
+
+def test_delay_a_day_out_is_brought_back_to_the_service_day():
+    model = RealtimeScheduleModel(_static("12:00:00"), rt_stop_time=_rt_stop(delay=-86_220))
+    assert model.delay_in_seconds == 180
+
+
+def test_normalise_day_wrapped_delay_leaves_ordinary_delays_alone():
+    assert normalise_day_wrapped_delay(7_200) == 7_200
+    assert normalise_day_wrapped_delay(-1_500) == -1_500
+    assert normalise_day_wrapped_delay(86_100) == -300
+
+
+@freeze_time("2025-03-21 12:04:59")
+def test_arrived_within_includes_arrivals_inside_the_window():
+    assert arrived_within(time(12, 0), timedelta(minutes=5)) is True
+
+
+@freeze_time("2025-03-21 12:05:00")
+def test_arrived_within_excludes_the_window_edge():
+    assert arrived_within(time(12, 0), timedelta(minutes=5)) is False
 
 
 def test_negative_delay_keeps_sign_in_minutes():
