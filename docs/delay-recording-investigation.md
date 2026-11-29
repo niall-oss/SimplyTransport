@@ -51,9 +51,9 @@ Stacked PRs, each reviewable alone and merged together:
    between polls.
 3. **Lift the 20 minute late cap.** Load static stop times by the range of *predicted* arrivals that can
    be passing now: up to 2 hours late and 20 minutes early.
-4. **Unknown delays are not zero.** Store the feed's absolute arrival and departure times and derive the
-   delay from them. Skip stops with no delay information, and skip delays carried forward from a
-   "stop 1, delay 0" placeholder.
+4. **Unknown delays are not zero.** When an update gives an absolute predicted time instead of a delay,
+   derive the delay from the static schedule at import. Skip stops with no delay information, and skip
+   delays carried forward from a "stop 1, delay 0" placeholder.
 5. **Match history across timetable changes.** Read queries match the requested scheduled time within
    ±90 seconds and take the closest reading per day, so a timetable shift no longer starts the history
    from zero.
