@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from SimplyTransport.domain.realtime.enums import REMOVED_TRIP_RELATIONSHIPS, ScheduleRelationship
 from SimplyTransport.domain.realtime.realtime_schedule.realtime_schedule_model import (
@@ -25,6 +25,9 @@ from ..ts_stop_times.ts_stop_time_repo import TSStopTimeRepo
 logger = provide_logger(__name__)
 
 
+# A held bus's prediction keeps sliding forward to "now". Waiting until the arrival has stayed in
+# the past for a couple of minutes records the bus once it has really passed, not the first guess.
+RECORDING_SETTLE = timedelta(minutes=2)
 # Wider than the one-minute run interval so a late run, or a prediction that jumps
 # between polls, still catches the stop.
 RECORDING_LOOKBACK = timedelta(minutes=5)
@@ -39,6 +42,12 @@ def delay_recording_cache_key(trip_id: str, stop_sequence: int) -> str:
     )
 
 
+def has_settled_in_the_past(arrival: time, now: datetime) -> bool:
+    return arrived_within(arrival, RECORDING_SETTLE + RECORDING_LOOKBACK, now) and not arrived_within(
+        arrival, RECORDING_SETTLE, now
+    )
+
+
 def passed_stop_delay_records(
     schedules: list[StaticScheduleModel],
     overlay_trips: dict[str, RTTripModel],
@@ -46,7 +55,7 @@ def passed_stop_delay_records(
     *,
     now: datetime | None = None,
 ) -> list[tuple[str, TSStopTimeModel]]:
-    """Recording cache key and Timescale row for each stop whose real arrival passed recently."""
+    """Recording cache key and Timescale row for each stop whose real arrival has settled in the past."""
     now = now or datetime.now()
     records: list[tuple[str, TSStopTimeModel]] = []
     for static in schedules:
@@ -63,7 +72,7 @@ def passed_stop_delay_records(
 
         delay_in_seconds = stop_delay_seconds(overlay.row)
         arrival = real_arrival_time(static.stop_time.arrival_time, delay_in_seconds, now)
-        if not arrived_within(arrival, RECORDING_LOOKBACK, now):
+        if not has_settled_in_the_past(arrival, now):
             continue
 
         records.append(

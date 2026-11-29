@@ -65,8 +65,8 @@ def _rows(records: list[tuple[str, Any]]) -> list[Any]:
     return [row for _, row in records]
 
 
-@freeze_time("2025-03-21 12:06:30")
-def test_passed_stop_delay_records_keeps_just_arrived_overlay():
+@freeze_time("2025-03-21 12:08:30")
+def test_passed_stop_delay_records_keeps_a_settled_arrival():
     static = _static()
     records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
     assert len(records) == 1
@@ -85,8 +85,15 @@ def test_passed_stop_delay_records_keeps_stop_passed_a_few_minutes_ago():
     assert len(_rows(records)) == 1
 
 
-@freeze_time("2025-03-21 12:11:30")
-def test_passed_stop_delay_records_skips_when_more_than_five_minutes_past():
+@freeze_time("2025-03-21 12:13:30")
+def test_passed_stop_delay_records_skips_when_more_than_seven_minutes_past():
+    static = _static()
+    records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
+    assert records == []
+
+
+@freeze_time("2025-03-21 12:07:30")
+def test_passed_stop_delay_records_waits_for_the_arrival_to_settle():
     static = _static()
     records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=360)})
     assert records == []
@@ -99,14 +106,14 @@ def test_passed_stop_delay_records_skips_stop_not_reached_yet():
     assert records == []
 
 
-@freeze_time("2025-03-21 12:03:30")
+@freeze_time("2025-03-21 12:05:30")
 def test_passed_stop_delay_records_normalises_day_wrapped_delay():
     static = _static()
     records = passed_stop_delay_records([static], {}, {("T1", "S1", 1): _overlay(delay=180 - 86_400)})
     assert [row.delay_in_seconds for row in _rows(records)] == [180]
 
 
-@freeze_time("2025-03-21 12:06:30")
+@freeze_time("2025-03-21 12:08:30")
 def test_passed_stop_delay_records_skips_cancelled_trips():
     static = _static()
     trip = SimpleNamespace(schedule_relationship=ScheduleRelationship.CANCELED)
@@ -118,7 +125,7 @@ def test_passed_stop_delay_records_skips_cancelled_trips():
     assert records == []
 
 
-@freeze_time("2025-03-21 12:00:30")
+@freeze_time("2025-03-21 12:02:30")
 def test_passed_stop_delay_records_skips_exact_skipped_stops():
     static = _static()
     records = passed_stop_delay_records(
@@ -129,7 +136,7 @@ def test_passed_stop_delay_records_skips_exact_skipped_stops():
     assert records == []
 
 
-@freeze_time("2025-03-21 12:06:30")
+@freeze_time("2025-03-21 12:08:30")
 @pytest.mark.asyncio
 async def test_record_all_delays_loads_overlay_once():
     svc, deps = _service()
@@ -143,7 +150,7 @@ async def test_record_all_delays_loads_overlay_once():
     assert inserted[0].delay_in_seconds == 360
 
 
-@freeze_time("2025-03-21 12:06:30")
+@freeze_time("2025-03-21 12:08:30")
 @pytest.mark.asyncio
 async def test_record_all_delays_skips_keys_already_in_redis():
     svc, deps = _service()
@@ -156,7 +163,7 @@ async def test_record_all_delays_skips_keys_already_in_redis():
     deps["redis_cache"].set_many_empty_keys.assert_awaited_once_with([], expiration=RECORDING_DEDUPE_SECONDS)
 
 
-@freeze_time("2025-03-21 12:12:00")
+@freeze_time("2025-03-21 12:14:00")
 @pytest.mark.asyncio
 async def test_record_all_delays_records_zero_when_nothing_has_passed_recently():
     svc, deps = _service()

@@ -86,7 +86,7 @@ async def _record(pg_sessions: SessionMaker, ts_sessions: SessionMaker) -> int:
         return await service.record_all_delays()
 
 
-@freeze_time("2025-03-21 12:06:30")
+@freeze_time("2025-03-21 12:08:30")
 async def test_record_all_delays_inserts_due_row_then_skips_redis_hit(
     delay_sessions: tuple[SessionMaker, SessionMaker],
 ) -> None:
@@ -109,7 +109,7 @@ async def test_record_all_delays_inserts_due_row_then_skips_redis_hit(
     await _clear_e2e_delay_state(ts_sessions)
 
 
-@freeze_time("2025-03-21 12:12:30")
+@freeze_time("2025-03-21 12:13:30")
 async def test_record_all_delays_skips_cancelled_trip(
     delay_sessions: tuple[SessionMaker, SessionMaker],
 ) -> None:
