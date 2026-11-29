@@ -27,10 +27,7 @@ jobs:
           activate-environment: true
 
       - name: Install dependencies
-        run: uv pip install -r requirements-top-level.txt
-
-      - name: Install dev dependencies
-        run: uv pip install -r requirements-dev.txt
+        run: uv sync --locked
 
       - name: Run tests with coverage
         run: coverage run --branch -m pytest

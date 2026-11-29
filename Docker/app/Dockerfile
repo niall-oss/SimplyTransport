@@ -8,12 +8,17 @@ RUN apt-get update && apt-get install -y \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 
-# Set working directory
-WORKDIR /build
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
-# Copy and install requirements
-COPY requirements-top-level.txt .
-RUN pip install --no-cache-dir -r requirements-top-level.txt
+# The venv is copied into the runtime stage, so it must be built at the same path it runs from
+WORKDIR /app
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+
+COPY pyproject.toml uv.lock .python-version ./
+RUN uv sync --locked --no-dev --no-cache
 
 # Stage 2: Runtime stage
 FROM python:3.15.2-slim
@@ -29,12 +34,11 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy installed packages from builder
-COPY --from=builder /usr/local/lib/python3.15/site-packages/ /usr/local/lib/python3.15/site-packages/
-COPY --from=builder /usr/local/bin/ /usr/local/bin/
+COPY --from=builder /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Create and set ownership of necessary directories
-RUN mkdir -p static && chown -R appuser:appuser /app
+RUN mkdir -p static && chown appuser:appuser /app /app/static
 
 # Copy application code
 COPY SimplyTransport SimplyTransport/

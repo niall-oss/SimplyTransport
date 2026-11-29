@@ -19,11 +19,14 @@ The optional OTel collector and Aspire dashboard are not needed for dev/test.
 
 ### Python virtual environment
 
-The project requires **Python 3.15.2**. Do not use pre-release CPython builds for local dev: native extensions (e.g. in the Litestar stack) can **segfault** on Windows with alphas/betas. Install with `uv python install 3.15.2` and recreate `.venv`. A venv lives at `/workspace/.venv`:
+The project requires **Python 3.15.2**. Do not use pre-release CPython builds for local dev: native extensions (e.g. in the Litestar stack) can **segfault** on Windows with alphas/betas. Install with `uv python install 3.15.2`. Dependencies live in `pyproject.toml` and are pinned in `uv.lock`; there are no requirements files. `uv sync` creates `.venv` and makes it match the lock exactly, dev group included:
 
 ```bash
+uv sync
 source /workspace/.venv/bin/activate
 ```
+
+Change dependencies with `uv add` / `uv lock --upgrade-package <name>` and commit `uv.lock` with `pyproject.toml`.
 
 ### Running the app
 

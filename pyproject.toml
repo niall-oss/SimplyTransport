@@ -3,6 +3,45 @@ name = "simplytransport"
 version = "0.1.0"
 description = "API & Website for real-time transport updates and schedules"
 requires-python = ">=3.15.2,<3.16"
+dependencies = [
+    "advanced_alchemy==1.12.0",
+    "asyncpg==0.32.0",
+    "brotli==1.2.1",
+    "geojson==3.3.0",
+    "litestar==2.25.0",
+    "jinja2==3.1.6",
+    "opentelemetry-api==1.45.2",
+    "opentelemetry-exporter-otlp-proto-common==1.45.2",
+    "opentelemetry-exporter-otlp-proto-http==1.45.2",
+    "opentelemetry-instrumentation==0.66b2",
+    "opentelemetry-instrumentation-asgi==0.66b2",
+    "opentelemetry-instrumentation-redis==0.66b2",
+    "opentelemetry-instrumentation-httpx==0.66b2",
+    "opentelemetry-instrumentation-sqlalchemy==0.66b2",
+    "opentelemetry-proto==1.45.2",
+    "opentelemetry-sdk==1.45.2",
+    "opentelemetry-semantic-conventions==0.66b2",
+    "opentelemetry-util-http==0.66b2",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.3",
+    "pyjwt==2.15.1",
+    "redis==8.2.0",
+    "sqlalchemy==2.1.9",
+    "structlog==26.1.0",
+    "uvicorn==0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    # Match the ruff and pyright revs in .pre-commit-config.yaml
+    "ruff==0.17.6",
+    "pyright==1.1.414",
+    "pytest==9.2.0",
+    "freezegun>=1.5.5",
+    "pytest-asyncio==1.5.0",
+    "coverage==7.17.5",
+]
 
 [tool.coverage.run]
 dynamic_context = "test_function"

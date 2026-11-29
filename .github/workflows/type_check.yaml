@@ -30,12 +30,7 @@ jobs:
           activate-environment: true
 
       - name: Install dependencies
-        run: |
-          uv pip install -r requirements-top-level.txt
-          uv pip install -r requirements-dev.txt
-
-      - name: Install pyright
-        run: uv pip install pyright==1.1.414
+        run: uv sync --locked
 
       - name: Run Pyright type checking
         run: pyright

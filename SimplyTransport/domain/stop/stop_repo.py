@@ -3,6 +3,7 @@ from advanced_alchemy.filters import LimitOffset, OrderBy
 from advanced_alchemy.repository import SQLAlchemyAsyncRepository
 from litestar.di import NamedDependency
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -50,7 +51,7 @@ class StopRepo(SQLAlchemyAsyncRepository[StopModel]):  # type: ignore[type-var]
             .join(TripModel, TripModel.id == StopTimeModel.trip_id)
             .where(TripModel.direction == direction)
             .where(TripModel.route_id == route_id)
-            .distinct(StopModel.id)
+            .ext(distinct_on(StopModel.id))
         )
 
     async def get_stops_by_route_ids(self, route_ids: list[str], direction: int) -> list[StopModel]:
@@ -62,7 +63,7 @@ class StopRepo(SQLAlchemyAsyncRepository[StopModel]):  # type: ignore[type-var]
             .join(TripModel, TripModel.id == StopTimeModel.trip_id)
             .where(TripModel.direction == direction)
             .where(TripModel.route_id.in_(route_ids))
-            .distinct(StopModel.id)
+            .ext(distinct_on(StopModel.id))
         )
 
     async def get_direction_of_stop(self, stop_id: str) -> int:
