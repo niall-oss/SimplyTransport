@@ -12,7 +12,7 @@ from .lib import settings
 from .lib.cache import provide_redis_service, redis_service_cache_config_factory, redis_store_factory
 from .lib.compression import compression_config
 from .lib.db.database import create_sqlalchemy_plugin
-from .lib.logging.logging import logging_setup, logging_shutdown
+from .lib.logging.logging import configure_logging, logging_setup, logging_shutdown
 from .lib.openapi.openapiconfig import custom_open_api_config
 from .lib.opentelemetry import configure_opentelemetry, open_telemetry_plugin
 from .lib.parameters.limitoffset import provide_limit_offset_pagination
@@ -22,7 +22,7 @@ from .lib.template_engine import custom_template_config
 
 def create_app() -> Litestar:
     configure_opentelemetry()
-    return Litestar(
+    app = Litestar(
         debug=settings.app.DEBUG,
         route_handlers=[create_views_router(), create_api_router(), create_static_router()],
         on_startup=[db_services.create_database_tables, logging_setup],
@@ -39,6 +39,10 @@ def create_app() -> Litestar:
         response_cache_config=redis_service_cache_config_factory(),
         exception_handlers={404: exception_handlers.handle_404, 500: exception_handlers.exception_handler},
     )
+    # CLI commands never fire on_startup, so configure here too. It must follow Litestar(),
+    # whose default logging config replaces the root handlers when the app is built
+    configure_logging()
+    return app
 
 
 if __name__ == "__main__":

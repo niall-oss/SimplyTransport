@@ -1,4 +1,5 @@
 import logging.config
+import sys
 
 import litestar
 import structlog
@@ -26,7 +27,10 @@ def provide_logger(logger_name: str) -> structlog.stdlib.BoundLogger:
     return logger
 
 
-def logging_setup() -> None:
+def configure_logging() -> None:
+    """Route stdlib and structlog logs to the console and, when configured, OpenTelemetry. Safe to repeat."""
+    # Supervisor and cron redirect stderr to log files, which shouldn't hold ANSI colour codes
+    use_colors = sys.stderr.isatty()
     timestamper = structlog.processors.TimeStamper(fmt="%Y-%m-%d %H:%M:%S")
     pre_chain = [
         structlog.stdlib.add_log_level,
@@ -44,9 +48,12 @@ def logging_setup() -> None:
                     "processors": [
                         structlog.stdlib.ProcessorFormatter.remove_processors_meta,
                         structlog.dev.ConsoleRenderer(
-                            colors=True,
+                            colors=use_colors,
                             exception_formatter=structlog.dev.RichTracebackFormatter(
-                                extra_lines=5, suppress=[litestar], max_frames=5
+                                color_system="truecolor" if use_colors else None,
+                                extra_lines=5,
+                                suppress=[litestar],
+                                max_frames=5,
                             ),
                         ),
                     ],
@@ -96,6 +103,9 @@ def logging_setup() -> None:
         cache_logger_on_first_use=True,
     )
 
+
+def logging_setup() -> None:
+    configure_logging()
     logger = provide_logger(__name__)
     logger.info(
         "Application starting",
