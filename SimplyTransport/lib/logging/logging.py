@@ -1,9 +1,9 @@
 import logging.config
+import sys
 
 import litestar
 import structlog
-from SimplyTransport.lib import settings
-from SimplyTransport.lib.opentelemetry import otel_log_handler
+from SimplyTransport.lib import opentelemetry, settings
 
 
 def provide_logger(logger_name: str) -> structlog.stdlib.BoundLogger:
@@ -27,7 +27,10 @@ def provide_logger(logger_name: str) -> structlog.stdlib.BoundLogger:
     return logger
 
 
-def logging_setup() -> None:
+def configure_logging() -> None:
+    """Route stdlib and structlog logs to the console and, when configured, OpenTelemetry. Safe to repeat."""
+    # Supervisor and cron redirect stderr to log files, which shouldn't hold ANSI colour codes
+    use_colors = sys.stderr.isatty()
     timestamper = structlog.processors.TimeStamper(fmt="%Y-%m-%d %H:%M:%S")
     pre_chain = [
         structlog.stdlib.add_log_level,
@@ -45,9 +48,12 @@ def logging_setup() -> None:
                     "processors": [
                         structlog.stdlib.ProcessorFormatter.remove_processors_meta,
                         structlog.dev.ConsoleRenderer(
-                            colors=True,
+                            colors=use_colors,
                             exception_formatter=structlog.dev.RichTracebackFormatter(
-                                extra_lines=5, suppress=[litestar], max_frames=5
+                                color_system="truecolor" if use_colors else None,
+                                extra_lines=5,
+                                suppress=[litestar],
+                                max_frames=5,
                             ),
                         ),
                     ],
@@ -76,6 +82,8 @@ def logging_setup() -> None:
         }
     )
 
+    # Read at call time: configure_opentelemetry() creates the handler after this module is imported
+    otel_log_handler = opentelemetry.otel_log_handler
     if otel_log_handler is not None:
         otel_log_handler.setLevel(settings.app.LOG_LEVEL)
         logging.getLogger().addHandler(otel_log_handler)
@@ -95,6 +103,9 @@ def logging_setup() -> None:
         cache_logger_on_first_use=True,
     )
 
+
+def logging_setup() -> None:
+    configure_logging()
     logger = provide_logger(__name__)
     logger.info(
         "Application starting",
