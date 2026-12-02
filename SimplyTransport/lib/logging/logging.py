@@ -2,8 +2,7 @@ import logging.config
 
 import litestar
 import structlog
-from SimplyTransport.lib import settings
-from SimplyTransport.lib.opentelemetry import otel_log_handler
+from SimplyTransport.lib import opentelemetry, settings
 
 
 def provide_logger(logger_name: str) -> structlog.stdlib.BoundLogger:
@@ -76,6 +75,8 @@ def logging_setup() -> None:
         }
     )
 
+    # Read at call time: configure_opentelemetry() creates the handler after this module is imported
+    otel_log_handler = opentelemetry.otel_log_handler
     if otel_log_handler is not None:
         otel_log_handler.setLevel(settings.app.LOG_LEVEL)
         logging.getLogger().addHandler(otel_log_handler)
