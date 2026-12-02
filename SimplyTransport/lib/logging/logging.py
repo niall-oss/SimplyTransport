@@ -1,3 +1,4 @@
+import copy
 import logging.config
 import sys
 
@@ -25,6 +26,42 @@ def provide_logger(logger_name: str) -> structlog.stdlib.BoundLogger:
     logger: structlog.stdlib.BoundLogger = structlog.getLogger(logger_name)
 
     return logger
+
+
+_OTEL_ATTRIBUTE_TYPES = (bool, str, int, float)
+_STRUCTLOG_RECORD_EXTRAS = ("_logger", "_name", "_from_structlog")
+# OTel records its own timestamp and severity
+_STRUCTLOG_KEYS_NOT_EXPORTED = ("event", "level", "timestamp", "exc_info")
+
+
+def _exc_info_tuple(exc_info: object):
+    if exc_info is True:
+        return sys.exc_info()
+    if isinstance(exc_info, BaseException):
+        return type(exc_info), exc_info, exc_info.__traceback__
+    if isinstance(exc_info, tuple):
+        return exc_info
+    return None
+
+
+def structlog_record_for_otel(record: logging.LogRecord) -> logging.LogRecord:
+    """Rebuild a structlog record so OTel exports the event as the body and its keys as attributes."""
+    # structlog hands stdlib the whole event dict as `msg`, which OTel would export as a JSON body
+    if not isinstance(record.msg, dict):
+        return record
+    event_dict = record.msg
+    otel_record = copy.copy(record)
+    for extra in _STRUCTLOG_RECORD_EXTRAS:
+        otel_record.__dict__.pop(extra, None)
+    otel_record.msg = str(event_dict.get("event", ""))
+    otel_record.args = None
+    if event_dict.get("exc_info"):
+        otel_record.exc_info = _exc_info_tuple(event_dict["exc_info"])
+    for key, value in event_dict.items():
+        if key in _STRUCTLOG_KEYS_NOT_EXPORTED or key in otel_record.__dict__:
+            continue
+        otel_record.__dict__[key] = value if isinstance(value, _OTEL_ATTRIBUTE_TYPES) else str(value)
+    return otel_record
 
 
 def configure_logging() -> None:
@@ -78,6 +115,10 @@ def configure_logging() -> None:
                     "level": "INFO",
                     "propagate": True,
                 },
+                # httpx logs every response at INFO; callers log the failures they care about
+                "httpx": {
+                    "level": "WARNING",
+                },
             },
         }
     )
@@ -86,6 +127,7 @@ def configure_logging() -> None:
     otel_log_handler = opentelemetry.otel_log_handler
     if otel_log_handler is not None:
         otel_log_handler.setLevel(settings.app.LOG_LEVEL)
+        otel_log_handler.addFilter(structlog_record_for_otel)
         logging.getLogger().addHandler(otel_log_handler)
 
     if structlog.is_configured():
